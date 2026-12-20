@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>robotower — defensa robótica</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+    <div id="screen-fx" aria-hidden="true"></div>
+    <div id="damage-numbers" aria-hidden="true"></div>
+
+    <div id="hud">
+      <div class="hud-row">
+        <span class="hud-brand">RBT-09 / defensa</span>
+        <div class="hud-item">
+          <span class="label">chatarra</span>
+          <span class="value" id="scrap">80</span>
+        </div>
+        <div class="hud-item">
+          <span class="label">oleada</span>
+          <span class="value" id="wave">0/12</span>
+        </div>
+        <div class="hud-item">
+          <span class="label">núcleo</span>
+          <span class="value" id="core">10</span>
+        </div>
+        <div class="hud-item">
+          <span class="label">récord</span>
+          <span class="value" id="best">—</span>
+        </div>
+        <div class="hud-item">
+          <span class="label">estrellas</span>
+          <span class="value" id="stars">☆☆☆</span>
+        </div>
+        <div class="hud-item">
+          <span class="label">modo</span>
+          <span class="value" id="difficulty">normal</span>
+        </div>
+        <div class="hud-item">
+          <span class="label">semilla</span>
+          <span class="value" id="seed">—</span>
+        </div>
+        <div class="hud-item">
+          <span class="label">interés</span>
+          <span class="value" id="interest">10%</span>
+        </div>
+        <div class="hud-item hud-emp">
+          <span class="label">EMP</span>
+          <span class="emp-line">
+            <span class="value" id="emp">0%</span>
+            <button id="emp-btn" type="button" disabled>E</button>
+          </span>
+        </div>
+        <button id="audio-btn" type="button" aria-pressed="false" aria-label="Silenciar audio">audio ♪</button>
+        <button id="next-wave" type="button" disabled>ola siguiente +5</button>
+      </div>
+    </div>
+
+    <div id="telegraph" class="hidden" aria-live="polite">
+      <span class="telegraph-label">próxima oleada</span>
+      <b id="telegraph-wave">1</b>
+      <span id="telegraph-units"></span>
+    </div>
+
+    <div id="guide" class="hidden" role="status">
+      <b id="guide-step">1/4</b>
+      <span id="guide-text"></span>
+      <button id="guide-skip" type="button">saltar</button>
+    </div>
+
+    <div id="towerbar" role="group" aria-label="Torres">
+      <button type="button" id="mode-btn" class="tower mode-btn" aria-pressed="true">
+        <span class="key">Esc</span><span class="name">Cursor</span>
+      </button>
+      <button type="button" class="tower" data-type="blaster" aria-pressed="false">
+        <span class="key">1</span><span class="name">Bláster</span><span class="cost">20</span>
+      </button>
+      <button type="button" class="tower" data-type="coil" aria-pressed="false">
+        <span class="key">2</span><span class="name">Bobina</span><span class="cost">35</span>
+      </button>
+      <button type="button" class="tower" data-type="mortar" aria-pressed="false">
+        <span class="key">3</span><span class="name">Mortero</span><span class="cost">50</span>
+      </button>
+      <button type="button" class="tower" data-type="brake" aria-pressed="false">
+        <span class="key">4</span><span class="name">Freno</span><span class="cost">30</span>
+      </button>
+      <button type="button" class="tower" data-type="lance" aria-pressed="false">
+        <span class="key">5</span><span class="name">Lanza</span><span class="cost">60</span>
+      </button>
+      <span class="tip">clic: inspeccionar / colocar · 1–5: elegir · Esc: cursor · X: vender · E: EMP · M: audio</span>
+    </div>
+
+    <div id="inspect" class="hidden" aria-live="polite">
+      <div class="inspect-head">
+        <b id="inspect-name">—</b>
+        <span id="inspect-level">nivel 1</span>
+      </div>
+      <div class="inspect-stats" id="inspect-stats"></div>
+      <div class="inspect-actions">
+        <button id="upgrade-btn" type="button">mejorar</button>
+        <button id="sell-btn" type="button">vender</button>
+      </div>
+    </div>
+
+    <div id="overlay">
+      <div class="panel">
+        <h1 id="overlay-title">robotower</h1>
+        <p class="tagline" id="overlay-tagline">
+          Colocá torres robot y defendé el núcleo de las oleadas de bots.
+        </p>
+        <ul class="keys">
+          <li><b>Click</b> en una celda libre: colocar torre</li>
+          <li><b>Click</b> en una torre: mejorarla (hasta nivel 3)</li>
+          <li><b>1 / 2 / 3 / 4 / 5</b>: Bláster, Bobina, Mortero, Freno o Lanza</li>
+          <li><b>Ola siguiente</b>: adelantar la espera y ganar +5 chatarra</li>
+          <li><b>X</b>: vender la torre apuntada (recupera el 65%)</li>
+          <li><b>E</b>: detonar el EMP cuando la carga llegue al 100%</li>
+          <li><b>M</b>: activar o silenciar el audio</li>
+          <li><b>Interés</b>: al limpiar una ola ganás un 10% de la chatarra ahorrada</li>
+          <li><b>Estrellas</b>: ganar 1 desbloquea Fundición y el Freno; 3 desbloquean la Lanza</li>
+        </ul>
+        <p class="legend">
+          <span class="chip chip-blaster">rápido</span>
+          <span class="chip chip-coil">preciso</span>
+          <span class="chip chip-mortar">área</span>
+          <span class="chip chip-brake">ralentiza</span>
+          <span class="chip chip-lance">anti-jefe</span>
+        </p>
+        <p class="map-select-label">dificultad</p>
+        <div class="difficulty-select" id="difficulty-select">
+          <button type="button" data-difficulty="normal" aria-pressed="true">Normal</button>
+          <button type="button" data-difficulty="hard" aria-pressed="false">Difícil · +35% vida, +12% velocidad</button>
+        </div>
+        <p class="map-select-label">mapa</p>
+        <div class="map-select" id="map-select">
+          <button type="button" data-map="ferric">Ferric Lands</button>
+          <button type="button" data-map="foundry">Fundición</button>
+        </div>
+        <button id="play" type="button">Jugar</button>
+        <p class="hint">12 oleadas. Los bots llegan por el camino marcado; no los dejes tocar el núcleo.</p>
+        <a class="panel-back" href="/">← juegos</a>
+      </div>
+    </div>
+
+    <div id="end" class="hidden">
+      <div class="panel">
+        <h1 id="end-title">fin</h1>
+        <p class="end-stars" id="end-stars">—</p>
+        <p class="tagline" id="end-text"></p>
+        <button id="restart" type="button">Volver a jugar</button>
+        <a class="panel-back" href="/">← juegos</a>
+      </div>
+    </div>
+
+    <a class="back" href="/">← juegos</a>
+
+    <div id="toast" role="status"></div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
