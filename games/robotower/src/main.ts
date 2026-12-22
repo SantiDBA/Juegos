@@ -93,9 +93,23 @@ const ENEMY_COLORS: Record<EnemyKind, number> = {
   shielded: 0x67e8f9, splitter: 0x86efac, boss: 0xc084fc,
 }
 
-const LOW_POWER =
-  window.matchMedia('(max-width: 820px), (pointer: coarse)').matches ||
-  (navigator.hardwareConcurrency ?? 8) <= 4
+function detectLowPower(): boolean {
+  if (window.matchMedia('(max-width: 820px), (pointer: coarse)').matches) return true
+  if ((navigator.hardwareConcurrency ?? 8) <= 4) return true
+  try {
+    const probe = document.createElement('canvas').getContext('webgl2')
+      ?? document.createElement('canvas').getContext('webgl')
+    if (!probe) return true
+    const ext = probe.getExtension('WEBGL_debug_renderer_info')
+    const name = ext ? String(probe.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '') : ''
+    probe.getExtension('WEBGL_lose_context')?.loseContext()
+    return /swiftshader|llvmpipe|software|basic render|intel|uhd|hd graphics|iris/i.test(name)
+  } catch {
+    return false
+  }
+}
+
+const LOW_POWER = detectLowPower()
 
 interface MapDef {
   id: string
@@ -361,9 +375,25 @@ function shaded<T extends THREE.Object3D>(object: T, receive = true): T {
 // --- Render
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, LOW_POWER ? 1.25 : 2))
-renderer.setSize(window.innerWidth, window.innerHeight)
+// Todo pasa por el composer (FXAA), así que el MSAA del canvas es puro costo.
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
+
+// Presupuesto de framebuffer: el composer multiplica por el pixelRatio, así que
+// una pantalla hiDPI podía pedir decenas de megapíxeles. Lo capamos en píxeles
+// reales para no agotar la VRAM ni colgar GPUs integradas.
+const PIXEL_BUDGET = LOW_POWER ? 1_200_000 : 2_600_000
+
+function pixelRatioFor(w: number, h: number): number {
+  const cap = Math.min(window.devicePixelRatio || 1, LOW_POWER ? 1.25 : 2)
+  const pixels = w * h * cap * cap
+  if (pixels <= PIXEL_BUDGET) return cap
+  return Math.max(0.65, cap * Math.sqrt(PIXEL_BUDGET / pixels))
+}
+
+let canvasW = window.innerWidth
+let canvasH = window.innerHeight
+renderer.setPixelRatio(pixelRatioFor(canvasW, canvasH))
+renderer.setSize(canvasW, canvasH)
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = THREE.PCFSoftShadowMap
 renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -385,7 +415,7 @@ camera.lookAt(0, 0, 0)
 
 const renderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
   type: THREE.HalfFloatType,
-  samples: LOW_POWER ? 0 : 4,
+  samples: LOW_POWER ? 0 : 2,
 })
 const composer = new EffectComposer(renderer, renderTarget)
 composer.addPass(new RenderPass(scene, camera))
@@ -413,6 +443,13 @@ composer.addPass(fxaa)
 function resize(): void {
   const w = window.innerWidth
   const h = window.innerHeight
+  canvasW = w
+  canvasH = h
+  const ratio = pixelRatioFor(w, h)
+  renderer.setPixelRatio(ratio)
+  renderer.setSize(w, h)
+  composer.setPixelRatio(ratio)
+  composer.setSize(w, h)
   const aspect = w / h
   const halfH = Math.max(13, 16 / aspect)
   camera.left = -halfH * aspect
@@ -420,11 +457,17 @@ function resize(): void {
   camera.top = halfH
   camera.bottom = -halfH
   camera.updateProjectionMatrix()
-  renderer.setSize(w, h)
-  composer.setSize(w, h)
-  ssao?.setSize(w, h)
 }
-window.addEventListener('resize', resize)
+
+let resizeTimer: number | undefined
+function scheduleResize(): void {
+  if (resizeTimer !== undefined) window.clearTimeout(resizeTimer)
+  resizeTimer = window.setTimeout(() => {
+    resizeTimer = undefined
+    resize()
+  }, 120)
+}
+window.addEventListener('resize', scheduleResize)
 resize()
 
 const hemi = new THREE.HemisphereLight(0x8fb8ff, 0x2a1a12, 0.8)
@@ -1346,9 +1389,13 @@ function ensureAudio(): AudioContext | null {
   return audioCtx
 }
 
+const MAX_VOICES = 24
+let activeVoices = 0
+
 function playTone(freq: number, duration: number, wave: OscillatorType, volume: number, endFreq?: number): void {
   const ctx = ensureAudio()
   if (!ctx || !audioMaster) return
+  if (activeVoices >= MAX_VOICES) return
   const osc = ctx.createOscillator()
   const gain = ctx.createGain()
   osc.type = wave
@@ -1360,13 +1407,27 @@ function playTone(freq: number, duration: number, wave: OscillatorType, volume: 
   gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration)
   osc.connect(gain)
   gain.connect(audioMaster)
+  activeVoices++
+  osc.onended = () => {
+    activeVoices--
+    osc.disconnect()
+    gain.disconnect()
+  }
   osc.start()
   osc.stop(ctx.currentTime + duration + 0.02)
 }
 
 type Sfx = 'shoot' | 'hit' | 'kill' | 'leak' | 'place' | 'upgrade' | 'sell' | 'emp' | 'wave' | 'win' | 'lose'
 
+// Los disparos y kills llegan en ráfaga: sin esto se crean cientos de nodos por segundo.
+const SFX_MIN_GAP_MS: Partial<Record<Sfx, number>> = { shoot: 55, kill: 60, leak: 120, emp: 200 }
+const sfxLastAt: Partial<Record<Sfx, number>> = {}
+
 function sfx(kind: Sfx): void {
+  const now = performance.now()
+  const gap = SFX_MIN_GAP_MS[kind]
+  if (gap !== undefined && now - (sfxLastAt[kind] ?? -Infinity) < gap) return
+  sfxLastAt[kind] = now
   switch (kind) {
     case 'shoot': playTone(420, 0.07, 'square', 0.1, 260); break
     case 'hit': playTone(180, 0.05, 'triangle', 0.07, 120); break
@@ -1404,8 +1465,8 @@ function spawnDamageNumber(pos: THREE.Vector3, amount: number, color: number, mi
   }
   dn.maxLife = reducedMotion ? 0.45 : 0.8
   dn.life = dn.maxLife
-  dn.x = (projected.x * 0.5 + 0.5) * canvas.clientWidth + (Math.random() - 0.5) * 24
-  dn.y = (-projected.y * 0.5 + 0.5) * canvas.clientHeight - 8
+  dn.x = (projected.x * 0.5 + 0.5) * canvasW + (Math.random() - 0.5) * 24
+  dn.y = (-projected.y * 0.5 + 0.5) * canvasH - 8
   dn.vy = reducedMotion ? 0 : 38
   dn.el.textContent = crit ? `¡${Math.round(amount)}!` : String(Math.round(amount))
   dn.el.classList.toggle('crit', crit)
@@ -1607,7 +1668,6 @@ function startGame(): void {
   ensureAudio()
   overlay.classList.add('hidden')
   endEl.classList.add('hidden')
-  nextWaveBtn.disabled = false
   phase = 'between'
   intermission = 1
   guideStep = save.tutorialDone ? GUIDE_STEPS.length : 0
@@ -1640,7 +1700,6 @@ function finish(win: boolean): void {
   phase = win ? 'won' : 'lost'
   sfx(win ? 'win' : 'lose')
   addShake(win ? 3 : 9)
-  nextWaveBtn.disabled = true
   const earned = win ? starsForRun() : 0
   if (earned > (save.stars[activeMapId] ?? 0)) {
     save.stars[activeMapId] = earned
@@ -1655,6 +1714,7 @@ function finish(win: boolean): void {
     : `Llegaste a la oleada ${wave}. Récord: ${best ?? wave}.`
   endEl.classList.remove('hidden')
   guideEl.classList.add('hidden')
+  refreshHud()
 }
 
 // --- Simulación
@@ -1662,9 +1722,12 @@ function finish(win: boolean): void {
 function spawnEnemy(kind: EnemyKind, at?: THREE.Vector3, pathIndex = 0): void {
   const def = WAVES[Math.max(0, wave - 1)]
   const boss = kind === 'boss'
-  const bodySlot = (boss ? freeBossSlots : freeNormalSlots).pop()
-  const slot = freeHpSlots.pop()
+  const bodyPool = boss ? freeBossSlots : freeNormalSlots
+  const bodySlot = bodyPool[bodyPool.length - 1]
+  const slot = freeHpSlots[freeHpSlots.length - 1]
   if (bodySlot === undefined || slot === undefined) return
+  bodyPool.pop()
+  freeHpSlots.pop()
   const hpMul = kind === 'swarm' ? 0.6 : kind === 'armored' ? 1.8 : kind === 'splitter' ? 1.2 : 1
   const speedMul = kind === 'swarm' ? 1.6 : kind === 'armored' ? 0.75 : kind === 'shielded' ? 0.9 : 0.95
   const rewardMul = kind === 'swarm' ? 0.8 : kind === 'armored' ? 1.5 : kind === 'shielded' ? 1.6 : kind === 'splitter' ? 1.4 : 1
@@ -2007,12 +2070,20 @@ function fireEmp(): void {
   if (guideStep === 3) advanceGuide()
 }
 
+let telegraphKey = ''
+
 function updateTelegraph(): void {
   if (phase !== 'between' || wave >= MAX_WAVES) {
-    telegraphEl.classList.add('hidden')
+    if (telegraphKey !== 'hidden') {
+      telegraphKey = 'hidden'
+      telegraphEl.classList.add('hidden')
+    }
     return
   }
   const queue = activeQueues[wave] ?? WAVES[wave].queue
+  const key = `${wave}|${queue.join(',')}`
+  if (telegraphKey === key) return
+  telegraphKey = key
   const counts = new Map<EnemyKind, number>()
   for (const kind of queue) counts.set(kind, (counts.get(kind) ?? 0) + 1)
   telegraphEl.classList.remove('hidden')
@@ -2023,20 +2094,41 @@ function updateTelegraph(): void {
     .join(' · ')
 }
 
+const hudText: Record<string, string> = {}
+const hudFlags = { empDisabled: null as boolean | null, empReady: null as boolean | null, nextDisabled: null as boolean | null }
+
+function writeHud(key: string, el: HTMLElement, value: string): void {
+  if (hudText[key] === value) return
+  hudText[key] = value
+  el.textContent = value
+}
+
 function refreshHud(): void {
-  scrapEl.textContent = String(Math.floor(scrap))
-  waveEl.textContent = `${Math.min(wave, MAX_WAVES)}/${MAX_WAVES}`
-  coreEl.textContent = String(Math.max(0, lives))
-  bestEl.textContent = best !== null ? String(best) : '—'
+  writeHud('scrap', scrapEl, String(Math.floor(scrap)))
+  writeHud('wave', waveEl, `${Math.min(wave, MAX_WAVES)}/${MAX_WAVES}`)
+  writeHud('core', coreEl, String(Math.max(0, lives)))
+  writeHud('best', bestEl, best !== null ? String(best) : '—')
   const earned = Math.min(3, save.stars[activeMapId] ?? 0)
-  starsEl.textContent = `${'★'.repeat(earned)}${'☆'.repeat(3 - earned)}`
-  seedEl.textContent = runSeed.toString(16).toUpperCase().slice(0, 6)
-  difficultyEl.textContent = difficulty === 'hard' ? 'difícil' : 'normal'
-  interestEl.textContent = `${Math.round(INTEREST_RATE * 100)}% · +${projectedInterest()}`
-  empEl.textContent = `${Math.floor(empCharge)}%`
-  empBtn.disabled = phase !== 'playing' || empCharge < 100
-  empBtn.classList.toggle('ready', empCharge >= 100)
-  nextWaveBtn.disabled = phase !== 'between'
+  writeHud('stars', starsEl, `${'★'.repeat(earned)}${'☆'.repeat(3 - earned)}`)
+  writeHud('seed', seedEl, runSeed.toString(16).toUpperCase().slice(0, 6))
+  writeHud('difficulty', difficultyEl, difficulty === 'hard' ? 'difícil' : 'normal')
+  writeHud('interest', interestEl, `${Math.round(INTEREST_RATE * 100)}% · +${projectedInterest()}`)
+  writeHud('emp', empEl, `${Math.floor(empCharge)}%`)
+  const empDisabled = phase !== 'playing' || empCharge < 100
+  if (hudFlags.empDisabled !== empDisabled) {
+    hudFlags.empDisabled = empDisabled
+    empBtn.disabled = empDisabled
+  }
+  const empReady = empCharge >= 100
+  if (hudFlags.empReady !== empReady) {
+    hudFlags.empReady = empReady
+    empBtn.classList.toggle('ready', empReady)
+  }
+  const nextDisabled = phase !== 'between'
+  if (hudFlags.nextDisabled !== nextDisabled) {
+    hudFlags.nextDisabled = nextDisabled
+    nextWaveBtn.disabled = nextDisabled
+  }
   updateTelegraph()
 }
 
@@ -2166,6 +2258,7 @@ restartBtn.addEventListener('click', startGame)
 // --- Loop
 
 const clock = new THREE.Clock()
+let lastHudAt = 0
 
 function tick(): void {
   requestAnimationFrame(tick)
@@ -2212,7 +2305,11 @@ function tick(): void {
     if (toastTimer <= 0) toastEl.classList.remove('show')
   }
 
-  refreshHud()
+  // El HUD no necesita 60 Hz: se refresca a 10 Hz y solo escribe lo que cambió.
+  if (now - lastHudAt >= 100) {
+    lastHudAt = now
+    refreshHud()
+  }
   composer.render()
 }
 
