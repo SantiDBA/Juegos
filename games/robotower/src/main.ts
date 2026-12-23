@@ -445,7 +445,8 @@ let canvasW = window.innerWidth
 let canvasH = window.innerHeight
 renderer.setPixelRatio(pixelRatioFor(canvasW, canvasH))
 renderer.setSize(canvasW, canvasH)
-renderer.shadowMap.enabled = true
+const USE_SHADOWS = !LOW_POWER
+renderer.shadowMap.enabled = USE_SHADOWS
 renderer.shadowMap.type = THREE.PCFSoftShadowMap
 renderer.toneMapping = THREE.ACESFilmicToneMapping
 renderer.toneMappingExposure = 1.05
@@ -526,7 +527,7 @@ scene.add(hemi)
 
 const sun = new THREE.DirectionalLight(0xffc38a, 3.1)
 sun.position.set(12, 22, 9)
-sun.castShadow = true
+sun.castShadow = USE_SHADOWS
 sun.shadow.mapSize.set(LOW_POWER ? 1024 : 2048, LOW_POWER ? 1024 : 2048)
 sun.shadow.camera.near = 1
 sun.shadow.camera.far = 70
@@ -796,6 +797,7 @@ interface Enemy {
   bodySlot: number
   slowUntil: number
   armorShred: number
+  detail: boolean
 }
 
 interface Projectile {
@@ -922,6 +924,8 @@ function hideSlot(mesh: THREE.InstancedMesh, slot: number): void {
   mesh.instanceMatrix.needsUpdate = true
 }
 
+const ENEMY_LOD_DIST_SQ = (LOW_POWER ? 8 : 12) * (LOW_POWER ? 8 : 12)
+
 function writeEnemy(e: Enemy): void {
   const scale = e.scale
   const bodyMesh = e.boss ? bossBodies : normalBodies
@@ -930,6 +934,21 @@ function writeEnemy(e: Enemy): void {
   instScratch.scale.setScalar(scale)
   instScratch.updateMatrix()
   bodyMesh.setMatrixAt(e.bodySlot, instScratch.matrix)
+
+  const dx = e.pos.x - coreGroup.position.x
+  const dz = e.pos.z - coreGroup.position.z
+  const detailed = e.boss || e.hpRatio < 1 || dx * dx + dz * dz <= ENEMY_LOD_DIST_SQ
+  if (!detailed) {
+    if (e.detail) {
+      hideSlot(visorInstances, e.slot)
+      hideSlot(hpBgInstances, e.slot)
+      hideSlot(hpFillInstances, e.slot)
+      e.detail = false
+    }
+    bodyMesh.instanceMatrix.needsUpdate = true
+    return
+  }
+  e.detail = true
 
   instVec.set(0, 0.94 * scale, 0.24 * scale).applyAxisAngle(Y_AXIS, e.turn)
   instScratch.position.copy(e.pos).add(instVec)
@@ -1161,9 +1180,10 @@ function writeTower(t: Tower): void {
   instScratch.rotation.set(0, t.turn, 0)
   instScratch.updateMatrix()
   family.head.setMatrixAt(t.slot, instScratch.matrix)
-  family.accent.setMatrixAt(t.slot, instScratch.matrix)
+  if (LOW_POWER) hideSlot(family.accent, t.slot)
+  else family.accent.setMatrixAt(t.slot, instScratch.matrix)
 
-  if (t.level > 1) {
+  if (t.level > 1 && !LOW_POWER) {
     instScratch.rotation.set(Math.PI / 2, 0, 0)
     instScratch.scale.setScalar(0.62 + (t.level - 2) * 0.16)
     instScratch.updateMatrix()
@@ -1404,7 +1424,9 @@ const towers: Tower[] = []
 let inspected: Tower | null = null
 let leaks = 0
 const enemies: Enemy[] = []
+const enemyPool: Enemy[] = []
 const projectiles: Projectile[] = []
+const projectilePool: Projectile[] = []
 
 function readBest(): number | null {
   const n = save.best[activeMapId]
@@ -1709,6 +1731,8 @@ function clearEntities(): void {
     hideSlot(projectileCores, p.slot)
     hideSlot(projectileHalos, p.slot)
     freeProjectileSlots.push(p.slot)
+    p.target = null
+    projectilePool.push(p)
   }
   clearEffects()
 }
@@ -1831,13 +1855,37 @@ function spawnEnemy(kind: EnemyKind, at?: THREE.Vector3, pathIndex = 0): void {
   const speed = (boss ? def.bossSpeed : def.normalSpeed * stats.speed) * mods.speed
   const reward = Math.max(1, Math.round((boss ? def.bossReward : Math.max(1, Math.round(def.normalReward * stats.reward))) * mods.reward))
   const scale = stats.scale
-  const pos = at ? at.clone() : cellWorld(spawnCell[0], spawnCell[1])
-  const mesh = new THREE.Object3D()
-  mesh.position.copy(pos)
-  const enemy: Enemy = {
-    kind, hp, maxHp: hp, shield, scale, speed, reward, boss,
-    dead: false, pathIndex, pos, mesh, turn: 0, hpRatio: 1, slot, bodySlot,
-    slowUntil: 0, armorShred: 0,
+  let enemy = enemyPool.pop()
+  if (enemy) {
+    enemy.kind = kind
+    enemy.hp = hp
+    enemy.maxHp = hp
+    enemy.shield = shield
+    enemy.scale = scale
+    enemy.speed = speed
+    enemy.reward = reward
+    enemy.boss = boss
+    enemy.dead = false
+    enemy.pathIndex = pathIndex
+    if (at) enemy.pos.copy(at)
+    else enemy.pos.copy(cellWorld(spawnCell[0], spawnCell[1]))
+    enemy.mesh.position.copy(enemy.pos)
+    enemy.turn = 0
+    enemy.hpRatio = 1
+    enemy.slot = slot
+    enemy.bodySlot = bodySlot
+    enemy.slowUntil = 0
+    enemy.armorShred = 0
+    enemy.detail = true
+  } else {
+    const pos = at ? at.clone() : cellWorld(spawnCell[0], spawnCell[1])
+    const mesh = new THREE.Object3D()
+    mesh.position.copy(pos)
+    enemy = {
+      kind, hp, maxHp: hp, shield, scale, speed, reward, boss,
+      dead: false, pathIndex, pos, mesh, turn: 0, hpRatio: 1, slot, bodySlot,
+      slowUntil: 0, armorShred: 0, detail: true,
+    }
   }
   enemies.push(enemy)
   const bodyMesh = boss ? bossBodies : normalBodies
@@ -1847,6 +1895,8 @@ function spawnEnemy(kind: EnemyKind, at?: THREE.Vector3, pathIndex = 0): void {
 }
 
 function removeEnemy(e: Enemy): void {
+  if (e.dead && !enemies.includes(e)) return
+  e.dead = true
   hideSlot(e.boss ? bossBodies : normalBodies, e.bodySlot)
   hideSlot(visorInstances, e.slot)
   hideSlot(hpBgInstances, e.slot)
@@ -1855,6 +1905,7 @@ function removeEnemy(e: Enemy): void {
   freeHpSlots.push(e.slot)
   const i = enemies.indexOf(e)
   if (i >= 0) enemies.splice(i, 1)
+  enemyPool.push(e)
 }
 
 function reachCore(e: Enemy): void {
@@ -1983,21 +2034,35 @@ function upgradeTower(t: Tower): void {
 function fire(t: Tower, target: Enemy): void {
   const def = TOWER_DEFS[t.type]
   const stats = towerStats(t.type, t.level)
-  const origin = t.pos.clone()
-  origin.y = 0.95
   const slot = freeProjectileSlots.pop()
   if (slot === undefined) return
-  const p: Projectile = {
-    target,
-    aim: target.pos.clone(),
-    pos: origin,
-    slot,
-    size: t.type === 'mortar' ? 1 : 0.7,
-    color: def.color,
-    speed: t.type === 'mortar' ? 11 : 18,
-    damage: stats.damage,
-    splash: stats.splash,
-    source: t.type,
+  const origin = instVec.copy(t.pos)
+  origin.y = 0.95
+  let p = projectilePool.pop()
+  if (p) {
+    p.target = target
+    p.aim.copy(target.pos)
+    p.pos.copy(origin)
+    p.slot = slot
+    p.size = t.type === 'mortar' ? 1 : 0.7
+    p.color = def.color
+    p.speed = t.type === 'mortar' ? 11 : 18
+    p.damage = stats.damage
+    p.splash = stats.splash
+    p.source = t.type
+  } else {
+    p = {
+      target,
+      aim: target.pos.clone(),
+      pos: origin.clone(),
+      slot,
+      size: t.type === 'mortar' ? 1 : 0.7,
+      color: def.color,
+      speed: t.type === 'mortar' ? 11 : 18,
+      damage: stats.damage,
+      splash: stats.splash,
+      source: t.type,
+    }
   }
   writeProjectile(p)
   spawnMuzzle(origin, def.color)
@@ -2153,6 +2218,8 @@ function updateProjectiles(dt: number): void {
       hideSlot(projectileHalos, p.slot)
       freeProjectileSlots.push(p.slot)
       projectiles.splice(i, 1)
+      p.target = null
+      projectilePool.push(p)
     } else {
       p.pos.addScaledVector(instDir, step / dist)
       writeProjectile(p)
