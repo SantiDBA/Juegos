@@ -35,8 +35,16 @@
           <span class="value" id="stars">☆☆☆</span>
         </div>
         <div class="hud-item">
-          <span class="label">modo</span>
+          <span class="label">dificultad</span>
           <span class="value" id="difficulty">normal</span>
+        </div>
+        <div class="hud-item">
+          <span class="label">juego</span>
+          <span class="value" id="game-mode">clásico</span>
+        </div>
+        <div class="hud-item" id="timer-item" style="display: none">
+          <span class="label">tiempo</span>
+          <span class="value" id="timer">7:00</span>
         </div>
         <div class="hud-item">
           <span class="label">semilla</span>
@@ -128,6 +136,12 @@
           <span class="chip chip-brake">ralentiza</span>
           <span class="chip chip-lance">anti-jefe</span>
         </p>
+        <p class="map-select-label">modo de juego</p>
+        <div class="mode-select" id="mode-select">
+          <button type="button" data-mode="clasico" aria-pressed="true">Clásico · 12 oleadas</button>
+          <button type="button" data-mode="desafio" aria-pressed="false">Desafío · 7:00</button>
+          <button type="button" data-mode="sobrevivencia" aria-pressed="false">Sobrevivencia · núcleo 100</button>
+        </div>
         <p class="map-select-label">dificultad</p>
         <div class="difficulty-select" id="difficulty-select">
           <button type="button" data-difficulty="normal" aria-pressed="true">Normal</button>
@@ -140,7 +154,7 @@
           <button type="button" data-map="foundry">Fundición</button>
         </div>
         <button id="play" type="button">Jugar</button>
-        <p class="hint">12 oleadas. Los bots llegan por el camino marcado; no los dejes tocar el núcleo.</p>
+        <p class="hint">12 oleadas. Los bots llegan por el camino marcado; no los dejes tocar el núcleo. Desafío suma un límite de 7 minutos; Sobrevivencia cambia las vidas por 100 de vida de núcleo.</p>
         <a class="panel-back" href="/">← juegos</a>
       </div>
     </div>

@@ -404,8 +404,8 @@ html, body {
   text-transform: uppercase;
   color: var(--muted);
 }
-.map-select, .difficulty-select { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0 0 20px; }
-.map-select button, .difficulty-select button {
+.map-select, .difficulty-select, .mode-select { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0 0 20px; }
+.map-select button, .difficulty-select button, .mode-select button {
   padding: 6px 12px;
   border: 1px solid var(--line);
   border-radius: 3px;
@@ -418,13 +418,13 @@ html, body {
   cursor: pointer;
   transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
-.map-select button:hover, .difficulty-select button:hover { background: rgba(25, 45, 62, 0.95); }
-.map-select button[aria-pressed='true'], .difficulty-select button[aria-pressed='true'] {
+.map-select button:hover, .difficulty-select button:hover, .mode-select button:hover { background: rgba(25, 45, 62, 0.95); }
+.map-select button[aria-pressed='true'], .difficulty-select button[aria-pressed='true'], .mode-select button[aria-pressed='true'] {
   border-color: var(--line-hot);
   background: rgba(25, 58, 79, 0.98);
   color: var(--cyan-soft);
 }
-.map-select button:disabled, .difficulty-select button:disabled { opacity: 0.45; cursor: not-allowed; }
+.map-select button:disabled, .difficulty-select button:disabled, .mode-select button:disabled { opacity: 0.45; cursor: not-allowed; }
 .end-stars { margin: 0 0 8px; color: var(--amber); font-size: 22px; letter-spacing: 0.16em; }
 
 .panel button {
@@ -618,7 +618,7 @@ html, body {
 @media (max-width: 720px) {
   #inspect { right: 8px; bottom: 86px; width: 196px; padding: 9px; }
   #hud { top: 8px; }
-  .hud-row { gap: 0; padding: 7px 8px; }
+  .hud-row { gap: 0; padding: 7px 8px; flex-wrap: wrap; justify-content: center; row-gap: 4px; }
   .hud-brand { display: none; }
   .hud-item { min-width: 54px; padding: 0 5px; }
   .value { font-size: 16px; }

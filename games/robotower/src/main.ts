@@ -33,6 +33,26 @@ const DIFFICULTY_MODS: Record<Difficulty, DifficultyMods> = {
   extreme: { hp: 1.5, speed: 1.25, reward: 0.9, starMul: 0.5, label: 'extremo', hint: 'Extremo: +50% vida, +25% velocidad, la mitad de estrellas' },
 }
 
+type GameMode = 'clasico' | 'desafio' | 'sobrevivencia'
+
+interface GameModeDef {
+  label: string
+  hint: string
+}
+
+const GAME_MODES: Record<GameMode, GameModeDef> = {
+  clasico: { label: 'clásico', hint: 'Clásico: 12 oleadas y 10 vidas de núcleo' },
+  desafio: { label: 'desafío', hint: 'Desafío: 12 oleadas en 7 minutos' },
+  sobrevivencia: { label: 'sobrevivencia', hint: 'Sobrevivencia: el núcleo tiene 100 de vida' },
+}
+
+const BASE_LIVES = 10
+const CORE_HP = 100
+const DESAFIO_TIME_LIMIT = 7 * 60
+const LEAK_DAMAGE: Record<EnemyKind, number> = {
+  grunt: 8, swarm: 4, armored: 14, shielded: 10, splitter: 8, tank: 20, rapido: 6, boss: 35,
+}
+
 interface SaveData {
   version: 1
   best: Record<string, number>
@@ -1293,9 +1313,13 @@ const telegraphWaveEl = document.getElementById('telegraph-wave') as HTMLElement
 const telegraphUnitsEl = document.getElementById('telegraph-units') as HTMLElement
 const mapButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.map-select button'))
 const difficultyButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.difficulty-select button'))
+const modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-select button'))
 const starsEl = document.getElementById('stars') as HTMLElement
 const seedEl = document.getElementById('seed') as HTMLElement
 const difficultyEl = document.getElementById('difficulty') as HTMLElement
+const gameModeEl = document.getElementById('game-mode') as HTMLElement
+const timerEl = document.getElementById('timer') as HTMLElement
+const timerItemEl = document.getElementById('timer-item') as HTMLElement
 const guideEl = document.getElementById('guide') as HTMLElement
 const guideStepEl = document.getElementById('guide-step') as HTMLElement
 const guideTextEl = document.getElementById('guide-text') as HTMLElement
@@ -1323,6 +1347,12 @@ function refreshDifficultyButtons(): void {
   }
 }
 
+function refreshModeButtons(): void {
+  for (const btn of modeButtons) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.mode === gameMode))
+  }
+}
+
 // --- Estado
 
 type Phase = 'menu' | 'playing' | 'between' | 'won' | 'lost'
@@ -1330,7 +1360,9 @@ type Phase = 'menu' | 'playing' | 'between' | 'won' | 'lost'
 let phase: Phase = 'menu'
 let scrap = 80
 let wave = 0
-let lives = 10
+let lives = BASE_LIVES
+let gameMode: GameMode = 'clasico'
+let runTime = 0
 let best = readBest()
 let selected: TowerType | null = null
 let spawnLeft = 0
@@ -1685,7 +1717,8 @@ function resetState(): void {
   clearEntities()
   scrap = 80
   wave = 0
-  lives = 10
+  lives = gameMode === 'sobrevivencia' ? CORE_HP : BASE_LIVES
+  runTime = 0
   phase = 'menu'
   spawnLeft = 0
   spawnTimer = 0
@@ -1728,7 +1761,7 @@ function startGame(): void {
   guideStep = save.tutorialDone ? GUIDE_STEPS.length : 0
   renderGuide()
   refreshHud()
-  toast(`Prepará tus robots · ${DIFFICULTY_MODS[difficulty].label} · semilla ${runSeed.toString(16).toUpperCase().slice(0, 6)}`)
+  toast(`Prepará tus robots · ${GAME_MODES[gameMode].label} · ${DIFFICULTY_MODS[difficulty].label} · semilla ${runSeed.toString(16).toUpperCase().slice(0, 6)}`)
 }
 
 function beginWave(): void {
@@ -1746,11 +1779,17 @@ function beginWave(): void {
 }
 
 function starsForRun(): number {
-  const base = lives >= 9 && leaks === 0 ? 3 : lives >= 6 ? 2 : 1
+  let base: number
+  if (gameMode === 'sobrevivencia') {
+    const ratio = lives / CORE_HP
+    base = ratio >= 0.9 && leaks === 0 ? 3 : ratio >= 0.6 ? 2 : 1
+  } else {
+    base = lives >= 9 && leaks === 0 ? 3 : lives >= 6 ? 2 : 1
+  }
   return Math.max(1, Math.floor(base * DIFFICULTY_MODS[difficulty].starMul))
 }
 
-function finish(win: boolean): void {
+function finish(win: boolean, reason?: 'timeout'): void {
   phase = win ? 'won' : 'lost'
   sfx(win ? 'win' : 'lose')
   addShake(win ? 3 : 9)
@@ -1762,10 +1801,13 @@ function finish(win: boolean): void {
     refreshTowerButtons()
   }
   endStarsEl.textContent = win ? `${'★'.repeat(earned)}${'☆'.repeat(3 - earned)}` : '—'
-  endTitle.textContent = win ? '¡Núcleo a salvo!' : 'Núcleo destruido'
+  endTitle.textContent = win ? '¡Núcleo a salvo!' : reason === 'timeout' ? 'Tiempo agotado' : 'Núcleo destruido'
+  const coreUnit = gameMode === 'sobrevivencia' ? 'de vida de núcleo' : 'puntos de núcleo'
   endText.textContent = win
-    ? `Defendiste las ${MAX_WAVES} oleadas con ${lives} puntos de núcleo. Récord: ${best ?? wave}.`
-    : `Llegaste a la oleada ${wave}. Récord: ${best ?? wave}.`
+    ? `Defendiste las ${MAX_WAVES} oleadas con ${lives} ${coreUnit}. Récord: ${best ?? wave}.`
+    : reason === 'timeout'
+      ? `Se agotó el tiempo en la oleada ${wave}. Récord: ${best ?? wave}.`
+      : `Llegaste a la oleada ${wave}. Récord: ${best ?? wave}.`
   endEl.classList.remove('hidden')
   guideEl.classList.add('hidden')
   refreshHud()
@@ -1817,7 +1859,9 @@ function removeEnemy(e: Enemy): void {
 
 function reachCore(e: Enemy): void {
   leaks++
-  const penalty = (e.boss ? 3 : 1) + Math.min(2, Math.floor(leaks / 3))
+  const penalty = gameMode === 'sobrevivencia'
+    ? LEAK_DAMAGE[e.kind]
+    : (e.boss ? 3 : 1) + Math.min(2, Math.floor(leaks / 3))
   lives -= penalty
   toast(`${e.boss ? '¡Un jefe golpeó el núcleo!' : '¡Un bot llegó al núcleo!'} -${penalty}`)
   spawnImpact(e.pos, 0xf87171, 1.4)
@@ -2160,7 +2204,7 @@ function updateTelegraph(): void {
 }
 
 const hudText: Record<string, string> = {}
-const hudFlags = { empDisabled: null as boolean | null, empReady: null as boolean | null, nextDisabled: null as boolean | null }
+const hudFlags = { empDisabled: null as boolean | null, empReady: null as boolean | null, nextDisabled: null as boolean | null, timerVisible: null as boolean | null }
 
 function writeHud(key: string, el: HTMLElement, value: string): void {
   if (hudText[key] === value) return
@@ -2177,6 +2221,18 @@ function refreshHud(): void {
   writeHud('stars', starsEl, `${'★'.repeat(earned)}${'☆'.repeat(3 - earned)}`)
   writeHud('seed', seedEl, runSeed.toString(16).toUpperCase().slice(0, 6))
   writeHud('difficulty', difficultyEl, DIFFICULTY_MODS[difficulty].label)
+  writeHud('gameMode', gameModeEl, GAME_MODES[gameMode].label)
+  const showTimer = gameMode === 'desafio'
+  if (hudFlags.timerVisible !== showTimer) {
+    hudFlags.timerVisible = showTimer
+    timerItemEl.style.display = showTimer ? '' : 'none'
+  }
+  if (showTimer) {
+    const remaining = Math.max(0, DESAFIO_TIME_LIMIT - runTime)
+    const mins = Math.floor(remaining / 60)
+    const secs = Math.floor(remaining % 60)
+    writeHud('timer', timerEl, `${mins}:${secs.toString().padStart(2, '0')}`)
+  }
   writeHud('interest', interestEl, `${Math.round(INTEREST_RATE * 100)}% · +${projectedInterest()}`)
   writeHud('emp', empEl, `${Math.floor(empCharge)}%`)
   const empDisabled = phase !== 'playing' || empCharge < 100
@@ -2303,6 +2359,17 @@ for (const btn of difficultyButtons) {
   })
 }
 
+for (const btn of modeButtons) {
+  btn.addEventListener('click', () => {
+    const next = btn.dataset.mode as GameMode
+    if (next !== 'clasico' && next !== 'desafio' && next !== 'sobrevivencia') return
+    gameMode = next
+    refreshModeButtons()
+    refreshHud()
+    toast(GAME_MODES[next].hint)
+  })
+}
+
 upgradeBtn.addEventListener('click', () => {
   if (inspected) upgradeTower(inspected)
 })
@@ -2315,6 +2382,7 @@ for (const btn of mapButtons) {
 }
 refreshMapButtons()
 refreshDifficultyButtons()
+refreshModeButtons()
 refreshTowerButtons()
 refreshHud()
 
@@ -2331,10 +2399,16 @@ function tick(): void {
   const dt = Math.min(clock.getDelta(), 0.05)
 
   if (phase === 'playing' || phase === 'between') {
-    updateWave(dt)
-    updateEnemies(dt)
-    updateTowers(dt)
-    updateProjectiles(dt)
+    if (gameMode === 'desafio') {
+      runTime += dt
+      if (runTime >= DESAFIO_TIME_LIMIT) finish(false, 'timeout')
+    }
+    if (phase === 'playing' || phase === 'between') {
+      updateWave(dt)
+      updateEnemies(dt)
+      updateTowers(dt)
+      updateProjectiles(dt)
+    }
   }
   updateEffects(dt)
   updateDamageNumbers(dt)
