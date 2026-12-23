@@ -53,7 +53,7 @@ function mulberry32(seed: number): () => number {
 }
 const rng = mulberry32(0x52544254)
 
-type EnemyKind = 'grunt' | 'swarm' | 'armored' | 'shielded' | 'splitter' | 'boss'
+type EnemyKind = 'grunt' | 'swarm' | 'armored' | 'shielded' | 'splitter' | 'tank' | 'rapido' | 'boss'
 
 interface WaveDef {
   segments: Array<[EnemyKind, number]>
@@ -71,15 +71,15 @@ const WAVE_PATTERNS: Array<Array<[EnemyKind, number]>> = [
   [['grunt', 7]],
   [['grunt', 6], ['swarm', 3]],
   [['grunt', 4], ['swarm', 4], ['armored', 3]],
-  [['swarm', 5], ['armored', 4], ['shielded', 4]],
+  [['swarm', 5], ['armored', 3], ['shielded', 4], ['rapido', 3]],
   [['grunt', 4], ['armored', 4], ['shielded', 4], ['splitter', 2]],
-  [['swarm', 6], ['armored', 5], ['splitter', 3], ['shielded', 3]],
-  [['grunt', 5], ['swarm', 6], ['armored', 5], ['shielded', 3]],
-  [['swarm', 7], ['armored', 5], ['splitter', 4], ['shielded', 5]],
-  [['grunt', 6], ['armored', 6], ['shielded', 5], ['splitter', 6]],
-  [['swarm', 8], ['armored', 6], ['shielded', 5], ['splitter', 5]],
-  [['grunt', 6], ['swarm', 7], ['armored', 7], ['shielded', 3], ['splitter', 4]],
-  [['swarm', 9], ['armored', 8], ['shielded', 6], ['splitter', 6]],
+  [['swarm', 6], ['armored', 5], ['splitter', 3], ['shielded', 3], ['rapido', 2]],
+  [['grunt', 5], ['swarm', 6], ['armored', 4], ['shielded', 3], ['tank', 2]],
+  [['swarm', 7], ['armored', 5], ['splitter', 4], ['shielded', 5], ['rapido', 3]],
+  [['grunt', 6], ['armored', 6], ['shielded', 5], ['splitter', 6], ['tank', 3]],
+  [['swarm', 8], ['armored', 6], ['shielded', 5], ['splitter', 5], ['tank', 3], ['rapido', 3]],
+  [['grunt', 6], ['swarm', 7], ['armored', 7], ['shielded', 3], ['splitter', 4], ['tank', 3], ['rapido', 4]],
+  [['swarm', 9], ['armored', 8], ['shielded', 6], ['splitter', 6], ['tank', 4], ['rapido', 4]],
 ]
 
 const WAVES: WaveDef[] = Array.from({ length: MAX_WAVES }, (_, i) => {
@@ -102,11 +102,25 @@ const WAVES: WaveDef[] = Array.from({ length: MAX_WAVES }, (_, i) => {
 
 const ENEMY_NAMES: Record<EnemyKind, string> = {
   grunt: 'bot', swarm: 'enjambre', armored: 'blindado',
-  shielded: 'escudo', splitter: 'divisor', boss: 'jefe',
+  shielded: 'escudo', splitter: 'divisor', tank: 'tanque',
+  rapido: 'rápido', boss: 'jefe',
 }
 const ENEMY_COLORS: Record<EnemyKind, number> = {
   grunt: 0xf87171, swarm: 0xfde047, armored: 0x94a3b8,
-  shielded: 0x67e8f9, splitter: 0x86efac, boss: 0xc084fc,
+  shielded: 0x67e8f9, splitter: 0x86efac, tank: 0x60a5fa,
+  rapido: 0xf472b6, boss: 0xc084fc,
+}
+
+interface EnemyKindStats { hp: number; speed: number; reward: number; scale: number; shield: number }
+const ENEMY_STATS: Record<EnemyKind, EnemyKindStats> = {
+  grunt: { hp: 1, speed: 0.95, reward: 1, scale: 1, shield: 0 },
+  swarm: { hp: 0.6, speed: 1.6, reward: 0.8, scale: 0.78, shield: 0 },
+  armored: { hp: 1.8, speed: 0.75, reward: 1.5, scale: 1.14, shield: 0 },
+  shielded: { hp: 1, speed: 0.9, reward: 1.6, scale: 1, shield: 0.8 },
+  splitter: { hp: 1.2, speed: 0.95, reward: 1.4, scale: 1, shield: 0 },
+  tank: { hp: 2, speed: 0.7, reward: 1.6, scale: 1.22, shield: 0 },
+  rapido: { hp: 0.7, speed: 1.8, reward: 1, scale: 0.88, shield: 0 },
+  boss: { hp: 1, speed: 1, reward: 1, scale: 1.5, shield: 0 },
 }
 
 function detectLowPower(): boolean {
@@ -1744,15 +1758,13 @@ function spawnEnemy(kind: EnemyKind, at?: THREE.Vector3, pathIndex = 0): void {
   if (bodySlot === undefined || slot === undefined) return
   bodyPool.pop()
   freeHpSlots.pop()
-  const hpMul = kind === 'swarm' ? 0.6 : kind === 'armored' ? 1.8 : kind === 'splitter' ? 1.2 : 1
-  const speedMul = kind === 'swarm' ? 1.6 : kind === 'armored' ? 0.75 : kind === 'shielded' ? 0.9 : 0.95
-  const rewardMul = kind === 'swarm' ? 0.8 : kind === 'armored' ? 1.5 : kind === 'shielded' ? 1.6 : kind === 'splitter' ? 1.4 : 1
+  const stats = ENEMY_STATS[kind]
   const mods = DIFFICULTY_MODS[difficulty]
-  const hp = Math.round((boss ? def.bossHp : Math.max(1, Math.round(def.normalHp * hpMul))) * mods.hp)
-  const shield = kind === 'shielded' ? Math.round(hp * 0.8) : 0
-  const speed = (boss ? def.bossSpeed : def.normalSpeed * speedMul) * mods.speed
-  const reward = Math.max(1, Math.round((boss ? def.bossReward : Math.max(1, Math.round(def.normalReward * rewardMul))) * mods.reward))
-  const scale = boss ? 1.5 : kind === 'swarm' ? 0.78 : kind === 'armored' ? 1.14 : 1
+  const hp = Math.round((boss ? def.bossHp : Math.max(1, Math.round(def.normalHp * stats.hp))) * mods.hp)
+  const shield = Math.round(hp * stats.shield)
+  const speed = (boss ? def.bossSpeed : def.normalSpeed * stats.speed) * mods.speed
+  const reward = Math.max(1, Math.round((boss ? def.bossReward : Math.max(1, Math.round(def.normalReward * stats.reward))) * mods.reward))
+  const scale = stats.scale
   const pos = at ? at.clone() : cellWorld(spawnCell[0], spawnCell[1])
   const mesh = new THREE.Object3D()
   mesh.position.copy(pos)
@@ -1798,6 +1810,11 @@ function damageEnemy(e: Enemy, dmg: number, source?: TowerType): void {
   const now = performance.now() / 1000
   if (e.armorShred > 0 && now > e.armorShred) e.armorShred = 0
   let applied = dmg
+  // Tanque: inmune al daño de escudo/anti-blindaje, recibe 25% menos de todo.
+  if (e.kind === 'tank') {
+    applied *= 0.75
+    e.armorShred = 0
+  }
   if (e.kind === 'armored' && e.armorShred <= 0 && source !== 'blaster') applied *= 0.6
   if (source === 'lance' && e.boss) applied *= 1.8
   if (source === 'mortar') e.armorShred = now + 3

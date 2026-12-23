@@ -43,9 +43,9 @@ S7: Optimize performance:
 
 ## Tasks
 
-- [x] T1 (S1) Implement Extreme difficulty: `DifficultyMods` table, save/seed/UI handling, -50% star multiplier. Route: inline. Evidence: `npm run typecheck` + `npm run build` OK. Commit: WU1
-- [x] T2 (S2) Rebalance towers: Lanza 60→75, Freno 30→25, Bobina damage 20→25, Bláster damage 7→9 (TOWER_DEFS + towerbar labels). Route: inline. Evidence: `npm run typecheck` + `npm run build` OK. Commit: WU1
-- [ ] T3 (S3) Add Tank and Rápido enemies: EnemyKind, stats table, wave patterns, spawnEnemy. Route: inline.
+- [x] T1 (S1) Implement Extreme difficulty: `DifficultyMods` table, save/seed/UI handling, -50% star multiplier. Route: inline. Evidence: `npm run typecheck` + `npm run build` OK. Commit: 13748d1
+- [x] T2 (S2) Rebalance towers: Lanza 60→75, Freno 30→25, Bobina damage 20→25, Bláster damage 7→9 (TOWER_DEFS + towerbar labels). Route: inline. Evidence: `npm run typecheck` + `npm run build` OK. Commit: 13748d1
+- [x] T3 (S3) Add Tank and Rápido enemies: EnemyKind, ENEMY_STATS table, wave patterns, spawnEnemy, tank damage rule. Route: inline. Evidence: `npm run typecheck` + `npm run build` OK. Commit: WU2
 - [ ] T4 (S4) Deeper upgrades to level 5 with unique perks. Route: inline.
 - [ ] T5 (S5) Range indicators visual + range ring + placement error feedback. Route: inline.
 - [ ] T6 (S5) Interest rate explanation tooltip in HUD. Route: inline.
@@ -57,3 +57,5 @@ S7: Optimize performance:
 L1: pido que arme la planificacion de todas las mejoras. Si se pueden agregar como tareas ODD mejor, y arrancamos la implementacion
 L2 (2026-12-23): Retomada la feature en rama `feature/robotower-pro` desde `main` con la edición parcial de T1; se borró el scratch `src/main.ts.new`. `.atl/*` queda fuera de todos los commits. Sin test framework: se documenta la excepción y se verifica con `npm run typecheck` y `npm run build`. Siguiente: T1 + T2 como WU1.
 L3 (2026-12-23): T1 implementado: `DifficultyMods` centraliza hp/speed/reward/starMul/label/hint; `extreme` (+50% vida, +25% velocidad, estrellas x0.5 con mínimo 1) agregado a save, seed (salt 0x85ebca6b), botón de dificultad y HUD. T2 implementado: costos y daños rebalanceados en `TOWER_DEFS` y labels del towerbar. Assumption: Extremo conserva la reducción de recompensa de Difícil (x0.9). `npm run typecheck` y `npm run build` OK.
+L4 (2026-12-23): Mirror de Engram pendiente: `mem_save` falló con `unknown_session` (sesión del runtime no registrada); se preserva el progreso local y se sincroniza cuando esté disponible.
+L5 (2026-12-23): T3 implementado: `EnemyKind` suma `tank` y `rapido`; `ENEMY_STATS` centraliza hp/speed/reward/scale/shield; patrones de oleadas introducen Rápido desde la oleada 4 y Tanque desde la 7 (jefe sigue en oleadas múltiplo de 5); `spawnEnemy` usa la tabla; `damageEnemy` aplica al Tanque x0.75 y descarta armorShred. Assumption: "immune to shielded damage" se interpreta como resistencia fija al daño de escudo/anti-blindaje (sin interacción con escudos, que el Tanque no tiene). `npm run typecheck` y `npm run build` OK.
