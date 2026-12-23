@@ -50,7 +50,7 @@ S7: Optimize performance:
 - [x] T5 (S5) Range indicators visual + range ring + placement error feedback: anillo fantasma con color de torre y rojo al bloquear, anillo persistente de la torre inspeccionada, feedback rojo + shake + toast con faltante de chatarra. Route: inline. Evidence: `npm run typecheck` + `npm run build` OK. Commit: d77cf56
 - [x] T6 (S5) Interest rate explanation tooltip in HUD: `title` en el ítem interés (10%, tope 40), estilo `hud-help` y leyenda del overlay actualizada. Route: inline. Evidence: `npm run typecheck` + `npm run build` OK. Commit: d77cf56
 - [x] T7 (S6) New modes "Desafío" and "Sobrevivencia": `GameMode` + `GAME_MODES`, selector en overlay, HUD de juego/dificultad/tiempo, límite de 7:00 con derrota por timeout, y núcleo con 100 de vida y daño por fuga según enemigo. Route: inline. Evidence: `npm run typecheck` + `npm run build` OK. Commit: ffa72d3
-- [x] T8 (S7) Performance: enemy/projectile object pooling (`enemyPool`, `projectilePool` reusing objects/vectors/mesh), enemy LOD (far healthy enemies hide visor/HP, threshold tighter on LOW_POWER), tower LOD (no accents/level rings on LOW_POWER), shadows disabled on LOW_POWER. Route: inline. Evidence: `npm run typecheck` + `npm run build` OK. Commit: 237bcf0
+- [x] T8 (S7) Performance: enemy/projectile object pooling (`enemyPool`, `projectilePool` reusing objects/vectors/mesh), enemy LOD (far healthy enemies hide visor/HP, threshold tighter on LOW_POWER), tower LOD (no accents/level rings on LOW_POWER), shadows disabled on LOW_POWER. Route: inline. Evidence: `npm run typecheck` + `npm run build` OK. Commit: 8048e1e
 
 ## Log
 
