@@ -133,6 +133,8 @@ html, body {
   padding: 0 10px;
 }
 .hud-item + .hud-item { border-left: 1px solid rgba(125, 211, 252, 0.09); }
+.hud-help { pointer-events: auto; cursor: help; }
+.hud-help .label { border-bottom: 1px dotted rgba(125, 211, 252, 0.4); }
 
 .hud-emp .emp-line { display: flex; align-items: center; gap: 6px; }
 #emp-btn {

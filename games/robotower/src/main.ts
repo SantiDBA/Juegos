@@ -737,6 +737,12 @@ ghost.add(ghostBase, ghostRange)
 ghost.visible = false
 scene.add(ghost)
 
+const rangeRing = new THREE.Mesh(RANGE_RING, basic(0xffffff, 0.2, true))
+rangeRing.rotation.x = -Math.PI / 2
+rangeRing.position.y = 0.06
+rangeRing.visible = false
+scene.add(rangeRing)
+
 // --- Modelos
 
 interface Tower {
@@ -1611,10 +1617,16 @@ function updateInspect(): void {
   if (!inspected || !towers.includes(inspected)) {
     inspectEl.classList.add('hidden')
     inspected = null
+    rangeRing.visible = false
     return
   }
   const t = inspected
   const s = towerStats(t.type, t.level)
+  rangeRing.position.copy(t.pos)
+  rangeRing.position.y = 0.06
+  rangeRing.scale.setScalar(s.range)
+  rangeRing.material = basic(TOWER_DEFS[t.type].color, 0.2, true)
+  rangeRing.visible = true
   inspectEl.classList.remove('hidden')
   inspectNameEl.textContent = TOWER_NAMES[t.type]
   const perk = nextPerk(t.level)
@@ -1860,26 +1872,34 @@ function damageEnemy(e: Enemy, dmg: number, source?: TowerType): void {
   }
 }
 
+function rejectPlacement(c: number, r: number, msg: string): void {
+  toast(msg)
+  const pos = cellWorld(c, r)
+  spawnImpact(pos.clone().setY(0.3), 0xf87171, 0.7)
+  spawnRing(pos, 0xf87171, 0.35, 0.45, 1.15)
+  addShake(2)
+}
+
 function placeTower(c: number, r: number): void {
   const type = selected
   if (type === null) return
   if (PATH_KEYS.has(key(c, r))) {
-    toast('El camino está ocupado')
+    rejectPlacement(c, r, 'El camino está ocupado')
     return
   }
   if (towers.some(t => t.col === c && t.row === r)) {
-    toast('Ya hay una torre acá')
+    rejectPlacement(c, r, 'Ya hay una torre acá')
     return
   }
   const def = TOWER_DEFS[type]
   if (scrap < def.cost) {
-    toast('No alcanza la chatarra')
+    rejectPlacement(c, r, `No alcanza la chatarra (faltan ${Math.ceil(def.cost - scrap)})`)
     return
   }
   const slot = freeTowerSlots[type].pop()
   const ringSlot = freeRingSlots.pop()
   if (slot === undefined || ringSlot === undefined) {
-    toast('No hay espacio para más torres')
+    rejectPlacement(c, r, 'No hay espacio para más torres')
     return
   }
   scrap -= def.cost
@@ -2204,17 +2224,18 @@ canvas.addEventListener('pointermove', (e) => {
     return
   }
   const cell = cellFromEvent(e)
-  if (!cell || PATH_KEYS.has(key(cell.col, cell.row)) || towers.some(t => t.col === cell.col && t.row === cell.row)) {
+  if (!cell) {
     ghost.visible = false
     return
   }
   const def = TOWER_DEFS[selected]
-  const ok = scrap >= def.cost
+  const blocked = PATH_KEYS.has(key(cell.col, cell.row)) || towers.some(t => t.col === cell.col && t.row === cell.row)
+  const ok = !blocked && scrap >= def.cost
   ghost.visible = true
   ghost.position.copy(cellWorld(cell.col, cell.row))
   ghostBase.material = basic(ok ? 0x4ade80 : 0xf87171, 0.38, true)
-  ghostRange.material = basic(ok ? 0x7dd3fc : 0xf87171, 0.22, true)
-  ghostRange.scale.setScalar(def.range)
+  ghostRange.material = basic(ok ? def.color : 0xf87171, 0.22, true)
+  ghostRange.scale.setScalar(towerStats(selected, 1).range)
 })
 
 canvas.addEventListener('pointerleave', () => { ghost.visible = false })
