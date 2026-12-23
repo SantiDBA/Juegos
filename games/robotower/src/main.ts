@@ -147,13 +147,16 @@ function detectLowPower(): boolean {
   if (window.matchMedia('(max-width: 820px), (pointer: coarse)').matches) return true
   if ((navigator.hardwareConcurrency ?? 8) <= 4) return true
   try {
-    const probe = document.createElement('canvas').getContext('webgl2')
-      ?? document.createElement('canvas').getContext('webgl')
+    const probeCanvas = document.createElement('canvas')
+    const probe = probeCanvas.getContext('webgl2') ?? probeCanvas.getContext('webgl')
     if (!probe) return true
-    const ext = probe.getExtension('WEBGL_debug_renderer_info')
-    const name = ext ? String(probe.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '') : ''
-    probe.getExtension('WEBGL_lose_context')?.loseContext()
-    return /swiftshader|llvmpipe|software|basic render|intel|uhd|hd graphics|iris/i.test(name)
+    try {
+      const ext = probe.getExtension('WEBGL_debug_renderer_info')
+      const name = ext ? String(probe.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '') : ''
+      return /swiftshader|llvmpipe|software|basic render|intel|uhd|hd graphics|iris/i.test(name)
+    } finally {
+      probe.getExtension('WEBGL_lose_context')?.loseContext()
+    }
   } catch {
     return false
   }
@@ -438,7 +441,8 @@ function pixelRatioFor(w: number, h: number): number {
   const cap = Math.min(window.devicePixelRatio || 1, LOW_POWER ? 1.25 : 2)
   const pixels = w * h * cap * cap
   if (pixels <= PIXEL_BUDGET) return cap
-  return Math.max(0.65, cap * Math.sqrt(PIXEL_BUDGET / pixels))
+  // El presupuesto manda también en 4K: sin piso, el buffer nunca supera PIXEL_BUDGET.
+  return cap * Math.sqrt(PIXEL_BUDGET / pixels)
 }
 
 let canvasW = window.innerWidth
@@ -1475,18 +1479,23 @@ function ensureAudio(): AudioContext | null {
     audioMaster = audioCtx.createGain()
     audioMaster.gain.value = 0.18
     audioMaster.connect(audioCtx.destination)
+    activeVoiceEnds.length = 0
   }
   if (audioCtx.state === 'suspended') void audioCtx.resume()
   return audioCtx
 }
 
 const MAX_VOICES = 24
-let activeVoices = 0
+// Tiempo real (ms) en que cada voz deja de sonar. Si `onended` no llega
+// (contexto suspendido, pestaña en segundo plano), la voz igual expira.
+let activeVoiceEnds: number[] = []
 
 function playTone(freq: number, duration: number, wave: OscillatorType, volume: number, endFreq?: number): void {
   const ctx = ensureAudio()
   if (!ctx || !audioMaster) return
-  if (activeVoices >= MAX_VOICES) return
+  const nowMs = performance.now()
+  activeVoiceEnds = activeVoiceEnds.filter((end) => end > nowMs)
+  if (activeVoiceEnds.length >= MAX_VOICES) return
   const osc = ctx.createOscillator()
   const gain = ctx.createGain()
   osc.type = wave
@@ -1498,9 +1507,8 @@ function playTone(freq: number, duration: number, wave: OscillatorType, volume: 
   gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration)
   osc.connect(gain)
   gain.connect(audioMaster)
-  activeVoices++
+  activeVoiceEnds.push(nowMs + (duration + 0.05) * 1000)
   osc.onended = () => {
-    activeVoices--
     osc.disconnect()
     gain.disconnect()
   }
@@ -2246,28 +2254,20 @@ function fireEmp(): void {
   if (guideStep === 3) advanceGuide()
 }
 
-let telegraphKey = ''
-
 function updateTelegraph(): void {
-  if (phase !== 'between' || wave >= MAX_WAVES) {
-    if (telegraphKey !== 'hidden') {
-      telegraphKey = 'hidden'
-      telegraphEl.classList.add('hidden')
-    }
-    return
-  }
+  const hidden = phase !== 'between' || wave >= MAX_WAVES
+  telegraphEl.classList.toggle('hidden', hidden)
+  telegraphEl.classList.toggle('alert', !hidden && (activeQueues[wave] ?? WAVES[wave].queue).includes('boss'))
+  if (hidden) return
   const queue = activeQueues[wave] ?? WAVES[wave].queue
-  const key = `${wave}|${queue.join(',')}`
-  if (telegraphKey === key) return
-  telegraphKey = key
   const counts = new Map<EnemyKind, number>()
   for (const kind of queue) counts.set(kind, (counts.get(kind) ?? 0) + 1)
-  telegraphEl.classList.remove('hidden')
-  telegraphEl.classList.toggle('alert', queue.includes('boss'))
-  telegraphWaveEl.textContent = String(wave + 1)
-  telegraphUnitsEl.textContent = Array.from(counts)
+  const waveText = String(wave + 1)
+  if (telegraphWaveEl.textContent !== waveText) telegraphWaveEl.textContent = waveText
+  const unitsText = Array.from(counts)
     .map(([kind, n]) => `${n}× ${ENEMY_NAMES[kind]}`)
     .join(' · ')
+  if (telegraphUnitsEl.textContent !== unitsText) telegraphUnitsEl.textContent = unitsText
 }
 
 const hudText: Record<string, string> = {}
