@@ -1570,15 +1570,25 @@ const TOWER_NAMES: Record<TowerType, string> = { blaster: 'Bláster', coil: 'Bob
 
 interface TowerStats { damage: number; range: number; cooldown: number; splash: number; upgrade: number; sell: number }
 
+const MAX_TOWER_LEVEL = 5
+
+function nextPerk(level: number): string | null {
+  if (level === 3) return 'nivel 4: +10% daño'
+  if (level === 4) return 'nivel 5: +15% alcance'
+  return null
+}
+
 function towerStats(type: TowerType, level: number): TowerStats {
   const def = TOWER_DEFS[type]
   const baseSell = Math.round(def.cost * SELL_RATE)
+  const damage = def.damage * (1 + (level - 1) * 0.5) * (level >= 4 ? 1.1 : 1)
+  const range = (def.range + (level - 1) * 0.35) * (level >= 5 ? 1.15 : 1)
   return {
-    damage: def.damage * (1 + (level - 1) * 0.5),
-    range: def.range + (level - 1) * 0.35,
+    damage,
+    range,
     cooldown: def.cooldown / (1 + (level - 1) * 0.18),
     splash: def.splash > 0 ? def.splash + (level - 1) * 0.25 : 0,
-    upgrade: level >= 3 ? 0 : Math.round(def.cost * level * 0.8),
+    upgrade: level >= MAX_TOWER_LEVEL ? 0 : Math.round(def.cost * level * 0.8),
     sell: baseSell + (level - 1) * Math.round(baseSell * 0.5),
   }
 }
@@ -1607,12 +1617,14 @@ function updateInspect(): void {
   const s = towerStats(t.type, t.level)
   inspectEl.classList.remove('hidden')
   inspectNameEl.textContent = TOWER_NAMES[t.type]
-  inspectLevelEl.textContent = `nivel ${t.level}/3`
+  const perk = nextPerk(t.level)
+  inspectLevelEl.textContent = `nivel ${t.level}/${MAX_TOWER_LEVEL}`
   inspectStatsEl.innerHTML =
     `<span>daño</span><b>${s.damage.toFixed(1)}</b>` +
     `<span>alcance</span><b>${s.range.toFixed(1)}</b>` +
     `<span>cadencia</span><b>${(1 / s.cooldown).toFixed(2)}/s</b>` +
-    (s.splash > 0 ? `<span>área</span><b>${s.splash.toFixed(1)}</b>` : '')
+    (s.splash > 0 ? `<span>área</span><b>${s.splash.toFixed(1)}</b>` : '') +
+    (perk ? `<span>próximo</span><b>${perk}</b>` : '')
   upgradeBtn.textContent = s.upgrade > 0 ? `mejorar · ${s.upgrade}` : 'nivel máximo'
   upgradeBtn.disabled = s.upgrade === 0 || scrap < s.upgrade
   sellBtn.textContent = `vender · ${s.sell}`
@@ -1885,7 +1897,7 @@ function placeTower(c: number, r: number): void {
 }
 
 function upgradeTower(t: Tower): void {
-  if (t.level >= 3) {
+  if (t.level >= MAX_TOWER_LEVEL) {
     toast('Torre al máximo nivel')
     return
   }
@@ -1906,6 +1918,7 @@ function upgradeTower(t: Tower): void {
 
 function fire(t: Tower, target: Enemy): void {
   const def = TOWER_DEFS[t.type]
+  const stats = towerStats(t.type, t.level)
   const origin = t.pos.clone()
   origin.y = 0.95
   const slot = freeProjectileSlots.pop()
@@ -1918,8 +1931,8 @@ function fire(t: Tower, target: Enemy): void {
     size: t.type === 'mortar' ? 1 : 0.7,
     color: def.color,
     speed: t.type === 'mortar' ? 11 : 18,
-    damage: def.damage * (1 + (t.level - 1) * 0.5),
-    splash: def.splash > 0 ? def.splash + (t.level - 1) * 0.25 : 0,
+    damage: stats.damage,
+    splash: stats.splash,
     source: t.type,
   }
   writeProjectile(p)
@@ -1994,7 +2007,8 @@ function updateTowers(dt: number): void {
   for (const t of towers) {
     t.cooldown -= dt
     const def = TOWER_DEFS[t.type]
-    const range = def.range + (t.level - 1) * 0.35
+    const stats = towerStats(t.type, t.level)
+    const range = stats.range
     let target: Enemy | null = null
     let bestProgress = -1
     for (const e of enemies) {
@@ -2016,7 +2030,7 @@ function updateTowers(dt: number): void {
     if (target && t.cooldown <= 0) {
       if (t.type === 'brake') {
         const now = performance.now() / 1000
-        const dmg = def.damage * (1 + (t.level - 1) * 0.5)
+        const dmg = stats.damage
         spawnImpact(t.pos.clone().setY(0.5), def.color, 1.5)
         for (let j = enemies.length - 1; j >= 0; j--) {
           const e = enemies[j]
@@ -2031,7 +2045,7 @@ function updateTowers(dt: number): void {
       } else {
         fire(t, target)
       }
-      t.cooldown = def.cooldown / (1 + (t.level - 1) * 0.18)
+      t.cooldown = stats.cooldown
     }
   }
 }
