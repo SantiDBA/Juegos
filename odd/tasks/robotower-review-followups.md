@@ -24,7 +24,7 @@ S9. Reliability `R3-WEBGL-PROBE-CONTEXT-LOSS` (SUGGESTION, informational) — `g
 
 ## Tasks
 
-- [ ] T1 (S2-S3) HUD: derivar los flags/texto desde un helper puro y throttlear la escritura, no el llamador; cubrir el estado de fin de partida sin esperar el tick. Route: inline. Commit: —
+- [x] T1 (S2-S3) HUD: derivar los flags/texto desde un helper puro y throttlear la escritura, no el llamador; cubrir el estado de fin de partida sin esperar el tick. Route: inline. Evidence: `npm run typecheck` + `npm run build` OK. Commit: 7d3b523
 - [ ] T2 (S4-S5) Audio: hacer `activeVoices` time-based o reseteable en `ensureAudio` para que un `onended` que no llega no mute todo el SFX. Route: inline. Commit: —
 - [ ] T3 (S6) Pixel budget: decidir si el piso 0.65 es guard de calidad o garantía de presupuesto y alinearlo con `PIXEL_BUDGET` en 4K. Route: inline. Commit: —
 - [ ] T4 (S7) Verificar que SSAO se redimensiona vía `composer.setSize` (o restaurar `ssao?.setSize` si hiciera falta). Route: inline. Commit: —
@@ -35,3 +35,4 @@ S9. Reliability `R3-WEBGL-PROBE-CONTEXT-LOSS` (SUGGESTION, informational) — `g
 
 L1 (2026-12-22): `podes guardar todas las tareas como ODD? asi las seguimos mas adelante? si es asi, hace el push`
 L2 (2026-12-22): Origen de las tareas: review aprobada lineage `review-b6cc17fa51bf006a` (target `sha256:98f0f326…`, revisión consumida `sha256:8c6c214f…`), 3 lentes con `nan/deepseek-v4-flash`, 8 advisory findings no bloqueantes (ninguno abre corrección). Feature document creado para trabajo posterior; sin cambios de código en esta tarea.
+L3 (2026-12-23): T1 implementado: `deriveHud()` puro arma textos y flags (`empDisabled`, `empReady`, `nextDisabled`, `showTimer`), `applyHud()` escribe contra el DOM real sin caché `hudFlags` (re-sincroniza si el DOM cambió por fuera); el throttle de 100 ms ahora vive en `refreshHudThrottled()` usado por `tick()`, mientras que las llamadas externas (`finish`, cambios de dificultad/modo/mapa) usan `refreshHud()` inmediato. `npm run typecheck` y `npm run build` OK.
