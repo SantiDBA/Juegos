@@ -2271,53 +2271,81 @@ function updateTelegraph(): void {
 }
 
 const hudText: Record<string, string> = {}
-const hudFlags = { empDisabled: null as boolean | null, empReady: null as boolean | null, nextDisabled: null as boolean | null, timerVisible: null as boolean | null }
-
-function writeHud(key: string, el: HTMLElement, value: string): void {
-  if (hudText[key] === value) return
-  hudText[key] = value
-  el.textContent = value
+interface HudSnapshot {
+  texts: Record<string, string>
+  empDisabled: boolean
+  empReady: boolean
+  nextDisabled: boolean
+  showTimer: boolean
 }
 
-function refreshHud(): void {
-  writeHud('scrap', scrapEl, String(Math.floor(scrap)))
-  writeHud('wave', waveEl, `${Math.min(wave, MAX_WAVES)}/${MAX_WAVES}`)
-  writeHud('core', coreEl, String(Math.max(0, lives)))
-  writeHud('best', bestEl, best !== null ? String(best) : '—')
+function deriveHud(): HudSnapshot {
   const earned = Math.min(3, save.stars[activeMapId] ?? 0)
-  writeHud('stars', starsEl, `${'★'.repeat(earned)}${'☆'.repeat(3 - earned)}`)
-  writeHud('seed', seedEl, runSeed.toString(16).toUpperCase().slice(0, 6))
-  writeHud('difficulty', difficultyEl, DIFFICULTY_MODS[difficulty].label)
-  writeHud('gameMode', gameModeEl, GAME_MODES[gameMode].label)
   const showTimer = gameMode === 'desafio'
-  if (hudFlags.timerVisible !== showTimer) {
-    hudFlags.timerVisible = showTimer
-    timerItemEl.style.display = showTimer ? '' : 'none'
+  const texts: Record<string, string> = {
+    scrap: String(Math.floor(scrap)),
+    wave: `${Math.min(wave, MAX_WAVES)}/${MAX_WAVES}`,
+    core: String(Math.max(0, lives)),
+    best: best !== null ? String(best) : '—',
+    stars: `${'★'.repeat(earned)}${'☆'.repeat(3 - earned)}`,
+    seed: runSeed.toString(16).toUpperCase().slice(0, 6),
+    difficulty: DIFFICULTY_MODS[difficulty].label,
+    gameMode: GAME_MODES[gameMode].label,
+    interest: `${Math.round(INTEREST_RATE * 100)}% · +${projectedInterest()}`,
+    emp: `${Math.floor(empCharge)}%`,
   }
   if (showTimer) {
     const remaining = Math.max(0, DESAFIO_TIME_LIMIT - runTime)
     const mins = Math.floor(remaining / 60)
     const secs = Math.floor(remaining % 60)
-    writeHud('timer', timerEl, `${mins}:${secs.toString().padStart(2, '0')}`)
+    texts.timer = `${mins}:${secs.toString().padStart(2, '0')}`
   }
-  writeHud('interest', interestEl, `${Math.round(INTEREST_RATE * 100)}% · +${projectedInterest()}`)
-  writeHud('emp', empEl, `${Math.floor(empCharge)}%`)
-  const empDisabled = phase !== 'playing' || empCharge < 100
-  if (hudFlags.empDisabled !== empDisabled) {
-    hudFlags.empDisabled = empDisabled
-    empBtn.disabled = empDisabled
+  return {
+    texts,
+    empDisabled: phase !== 'playing' || empCharge < 100,
+    empReady: empCharge >= 100,
+    nextDisabled: phase !== 'between',
+    showTimer,
   }
-  const empReady = empCharge >= 100
-  if (hudFlags.empReady !== empReady) {
-    hudFlags.empReady = empReady
-    empBtn.classList.toggle('ready', empReady)
-  }
-  const nextDisabled = phase !== 'between'
-  if (hudFlags.nextDisabled !== nextDisabled) {
-    hudFlags.nextDisabled = nextDisabled
-    nextWaveBtn.disabled = nextDisabled
-  }
+}
+
+function applyHud(snapshot: HudSnapshot): void {
+  writeHud('scrap', scrapEl, snapshot.texts.scrap)
+  writeHud('wave', waveEl, snapshot.texts.wave)
+  writeHud('core', coreEl, snapshot.texts.core)
+  writeHud('best', bestEl, snapshot.texts.best)
+  writeHud('stars', starsEl, snapshot.texts.stars)
+  writeHud('seed', seedEl, snapshot.texts.seed)
+  writeHud('difficulty', difficultyEl, snapshot.texts.difficulty)
+  writeHud('gameMode', gameModeEl, snapshot.texts.gameMode)
+  const timerDisplay = snapshot.showTimer ? '' : 'none'
+  if (timerItemEl.style.display !== timerDisplay) timerItemEl.style.display = timerDisplay
+  if (snapshot.showTimer) writeHud('timer', timerEl, snapshot.texts.timer)
+  writeHud('interest', interestEl, snapshot.texts.interest)
+  writeHud('emp', empEl, snapshot.texts.emp)
+  if (empBtn.disabled !== snapshot.empDisabled) empBtn.disabled = snapshot.empDisabled
+  if (empBtn.classList.contains('ready') !== snapshot.empReady) empBtn.classList.toggle('ready', snapshot.empReady)
+  if (nextWaveBtn.disabled !== snapshot.nextDisabled) nextWaveBtn.disabled = snapshot.nextDisabled
   updateTelegraph()
+}
+
+function refreshHud(): void {
+  applyHud(deriveHud())
+}
+
+let lastHudWriteAt = -Infinity
+
+function refreshHudThrottled(): void {
+  const now = performance.now()
+  if (now - lastHudWriteAt < 100) return
+  lastHudWriteAt = now
+  refreshHud()
+}
+
+function writeHud(key: string, el: HTMLElement, value: string): void {
+  if (hudText[key] === value) return
+  hudText[key] = value
+  el.textContent = value
 }
 
 // --- Input
@@ -2459,7 +2487,6 @@ restartBtn.addEventListener('click', startGame)
 // --- Loop
 
 const clock = new THREE.Clock()
-let lastHudAt = 0
 
 function tick(): void {
   requestAnimationFrame(tick)
@@ -2512,11 +2539,8 @@ function tick(): void {
     if (toastTimer <= 0) toastEl.classList.remove('show')
   }
 
-  // El HUD no necesita 60 Hz: se refresca a 10 Hz y solo escribe lo que cambió.
-  if (now - lastHudAt >= 100) {
-    lastHudAt = now
-    refreshHud()
-  }
+  // El HUD no necesita 60 Hz: el throttling vive en la escritura, no en el llamador.
+  refreshHudThrottled()
   composer.render()
 }
 
