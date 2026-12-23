@@ -402,7 +402,7 @@ html, body {
   text-transform: uppercase;
   color: var(--muted);
 }
-.map-select, .difficulty-select { display: flex; justify-content: center; gap: 8px; margin: 0 0 20px; }
+.map-select, .difficulty-select { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0 0 20px; }
 .map-select button, .difficulty-select button {
   padding: 6px 12px;
   border: 1px solid var(--line);

@@ -16,7 +16,23 @@ const BEST_KEY = 'robotower.bestWave'
 const SAVE_KEY = 'robotower.save.v1'
 const bestKey = (mapId: string): string => mapId === 'ferric' ? BEST_KEY : `${BEST_KEY}.${mapId}`
 
-type Difficulty = 'normal' | 'hard'
+type Difficulty = 'normal' | 'hard' | 'extreme'
+
+interface DifficultyMods {
+  hp: number
+  speed: number
+  reward: number
+  starMul: number
+  label: string
+  hint: string
+}
+
+const DIFFICULTY_MODS: Record<Difficulty, DifficultyMods> = {
+  normal: { hp: 1, speed: 1, reward: 1, starMul: 1, label: 'normal', hint: 'Dificultad normal' },
+  hard: { hp: 1.35, speed: 1.12, reward: 0.9, starMul: 1, label: 'difícil', hint: 'Difícil: bots más duros, menos chatarra' },
+  extreme: { hp: 1.5, speed: 1.25, reward: 0.9, starMul: 0.5, label: 'extremo', hint: 'Extremo: +50% vida, +25% velocidad, la mitad de estrellas' },
+}
+
 interface SaveData {
   version: 1
   best: Record<string, number>
@@ -161,7 +177,7 @@ function loadSave(): SaveData {
             }
           }
         }
-        if (p.difficulty === 'normal' || p.difficulty === 'hard') data.difficulty = p.difficulty
+        if (p.difficulty === 'normal' || p.difficulty === 'hard' || p.difficulty === 'extreme') data.difficulty = p.difficulty
         if (typeof p.tutorialDone === 'boolean') data.tutorialDone = p.tutorialDone
       }
     }
@@ -194,7 +210,8 @@ function persistSave(): void {
 function seedFor(mapId: string, difficulty: Difficulty): number {
   let h = 0x52544254
   for (let i = 0; i < mapId.length; i++) h = Math.imul(h ^ mapId.charCodeAt(i), 16777619)
-  return (h ^ (difficulty === 'hard' ? 0x9e3779b9 : 0)) >>> 0
+  const salt = difficulty === 'hard' ? 0x9e3779b9 : difficulty === 'extreme' ? 0x85ebca6b : 0
+  return (h ^ salt) >>> 0
 }
 
 function totalStars(): number {
@@ -234,11 +251,11 @@ interface TowerDef {
 }
 
 const TOWER_DEFS: Record<TowerType, TowerDef> = {
-  blaster: { name: 'Bláster', cost: 20, range: 3.4, cooldown: 0.55, damage: 7, color: 0xfb923c, splash: 0, role: 'perfora blindaje' },
-  coil: { name: 'Bobina', cost: 35, range: 4.2, cooldown: 1.25, damage: 20, color: 0x67e8f9, splash: 0, role: 'cadena y ralentiza' },
+  blaster: { name: 'Bláster', cost: 20, range: 3.4, cooldown: 0.55, damage: 9, color: 0xfb923c, splash: 0, role: 'perfora blindaje' },
+  coil: { name: 'Bobina', cost: 35, range: 4.2, cooldown: 1.25, damage: 25, color: 0x67e8f9, splash: 0, role: 'cadena y ralentiza' },
   mortar: { name: 'Mortero', cost: 50, range: 5.2, cooldown: 2.0, damage: 26, color: 0xf0abfc, splash: 1.5, role: 'área y rompe armadura' },
-  brake: { name: 'Freno', cost: 30, range: 3.2, cooldown: 0.4, damage: 3, color: 0x38bdf8, splash: 0, role: 'campo de ralentización' },
-  lance: { name: 'Lanza', cost: 60, range: 5.6, cooldown: 1.6, damage: 34, color: 0xfacc15, splash: 0, role: 'anti-jefe' },
+  brake: { name: 'Freno', cost: 25, range: 3.2, cooldown: 0.4, damage: 3, color: 0x38bdf8, splash: 0, role: 'campo de ralentización' },
+  lance: { name: 'Lanza', cost: 75, range: 5.6, cooldown: 1.6, damage: 34, color: 0xfacc15, splash: 0, role: 'anti-jefe' },
 }
 
 const key = (c: number, r: number): string => `${c},${r}`
@@ -1673,7 +1690,7 @@ function startGame(): void {
   guideStep = save.tutorialDone ? GUIDE_STEPS.length : 0
   renderGuide()
   refreshHud()
-  toast(`Prepará tus robots · ${difficulty === 'hard' ? 'difícil' : 'normal'} · semilla ${runSeed.toString(16).toUpperCase().slice(0, 6)}`)
+  toast(`Prepará tus robots · ${DIFFICULTY_MODS[difficulty].label} · semilla ${runSeed.toString(16).toUpperCase().slice(0, 6)}`)
 }
 
 function beginWave(): void {
@@ -1691,9 +1708,8 @@ function beginWave(): void {
 }
 
 function starsForRun(): number {
-  if (lives >= 9 && leaks === 0) return 3
-  if (lives >= 6) return 2
-  return 1
+  const base = lives >= 9 && leaks === 0 ? 3 : lives >= 6 ? 2 : 1
+  return Math.max(1, Math.floor(base * DIFFICULTY_MODS[difficulty].starMul))
 }
 
 function finish(win: boolean): void {
@@ -1731,13 +1747,11 @@ function spawnEnemy(kind: EnemyKind, at?: THREE.Vector3, pathIndex = 0): void {
   const hpMul = kind === 'swarm' ? 0.6 : kind === 'armored' ? 1.8 : kind === 'splitter' ? 1.2 : 1
   const speedMul = kind === 'swarm' ? 1.6 : kind === 'armored' ? 0.75 : kind === 'shielded' ? 0.9 : 0.95
   const rewardMul = kind === 'swarm' ? 0.8 : kind === 'armored' ? 1.5 : kind === 'shielded' ? 1.6 : kind === 'splitter' ? 1.4 : 1
-  const hardHp = difficulty === 'hard' ? 1.35 : 1
-  const hardSpeed = difficulty === 'hard' ? 1.12 : 1
-  const hardReward = difficulty === 'hard' ? 0.9 : 1
-  const hp = Math.round((boss ? def.bossHp : Math.max(1, Math.round(def.normalHp * hpMul))) * hardHp)
+  const mods = DIFFICULTY_MODS[difficulty]
+  const hp = Math.round((boss ? def.bossHp : Math.max(1, Math.round(def.normalHp * hpMul))) * mods.hp)
   const shield = kind === 'shielded' ? Math.round(hp * 0.8) : 0
-  const speed = (boss ? def.bossSpeed : def.normalSpeed * speedMul) * hardSpeed
-  const reward = Math.max(1, Math.round((boss ? def.bossReward : Math.max(1, Math.round(def.normalReward * rewardMul))) * hardReward))
+  const speed = (boss ? def.bossSpeed : def.normalSpeed * speedMul) * mods.speed
+  const reward = Math.max(1, Math.round((boss ? def.bossReward : Math.max(1, Math.round(def.normalReward * rewardMul))) * mods.reward))
   const scale = boss ? 1.5 : kind === 'swarm' ? 0.78 : kind === 'armored' ? 1.14 : 1
   const pos = at ? at.clone() : cellWorld(spawnCell[0], spawnCell[1])
   const mesh = new THREE.Object3D()
@@ -2111,7 +2125,7 @@ function refreshHud(): void {
   const earned = Math.min(3, save.stars[activeMapId] ?? 0)
   writeHud('stars', starsEl, `${'★'.repeat(earned)}${'☆'.repeat(3 - earned)}`)
   writeHud('seed', seedEl, runSeed.toString(16).toUpperCase().slice(0, 6))
-  writeHud('difficulty', difficultyEl, difficulty === 'hard' ? 'difícil' : 'normal')
+  writeHud('difficulty', difficultyEl, DIFFICULTY_MODS[difficulty].label)
   writeHud('interest', interestEl, `${Math.round(INTEREST_RATE * 100)}% · +${projectedInterest()}`)
   writeHud('emp', empEl, `${Math.floor(empCharge)}%`)
   const empDisabled = phase !== 'playing' || empCharge < 100
@@ -2227,13 +2241,13 @@ guideSkipBtn.addEventListener('click', () => {
 for (const btn of difficultyButtons) {
   btn.addEventListener('click', () => {
     const next = btn.dataset.difficulty as Difficulty
-    if (next !== 'normal' && next !== 'hard') return
+    if (next !== 'normal' && next !== 'hard' && next !== 'extreme') return
     difficulty = next
     save.difficulty = next
     persistSave()
     refreshDifficultyButtons()
     refreshHud()
-    toast(next === 'hard' ? 'Difícil: bots más duros, menos chatarra' : 'Dificultad normal')
+    toast(DIFFICULTY_MODS[next].hint)
   })
 }
 
