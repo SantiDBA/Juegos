@@ -35,14 +35,22 @@
           <span class="value" id="stars">☆☆☆</span>
         </div>
         <div class="hud-item">
-          <span class="label">modo</span>
+          <span class="label">dificultad</span>
           <span class="value" id="difficulty">normal</span>
+        </div>
+        <div class="hud-item">
+          <span class="label">juego</span>
+          <span class="value" id="game-mode">clásico</span>
+        </div>
+        <div class="hud-item" id="timer-item" style="display: none">
+          <span class="label">tiempo</span>
+          <span class="value" id="timer">7:00</span>
         </div>
         <div class="hud-item">
           <span class="label">semilla</span>
           <span class="value" id="seed">—</span>
         </div>
-        <div class="hud-item">
+        <div class="hud-item hud-help" title="Al limpiar una oleada ganás el 10% de la chatarra ahorrada (tope 40).">
           <span class="label">interés</span>
           <span class="value" id="interest">10%</span>
         </div>
@@ -84,10 +92,10 @@
         <span class="key">3</span><span class="name">Mortero</span><span class="cost">50</span>
       </button>
       <button type="button" class="tower" data-type="brake" aria-pressed="false">
-        <span class="key">4</span><span class="name">Freno</span><span class="cost">30</span>
+        <span class="key">4</span><span class="name">Freno</span><span class="cost">25</span>
       </button>
       <button type="button" class="tower" data-type="lance" aria-pressed="false">
-        <span class="key">5</span><span class="name">Lanza</span><span class="cost">60</span>
+        <span class="key">5</span><span class="name">Lanza</span><span class="cost">75</span>
       </button>
       <span class="tip">clic: inspeccionar / colocar · 1–5: elegir · Esc: cursor · X: vender · E: EMP · M: audio</span>
     </div>
@@ -112,13 +120,13 @@
         </p>
         <ul class="keys">
           <li><b>Click</b> en una celda libre: colocar torre</li>
-          <li><b>Click</b> en una torre: mejorarla (hasta nivel 3)</li>
+          <li><b>Click</b> en una torre: mejorarla (hasta nivel 5)</li>
           <li><b>1 / 2 / 3 / 4 / 5</b>: Bláster, Bobina, Mortero, Freno o Lanza</li>
           <li><b>Ola siguiente</b>: adelantar la espera y ganar +5 chatarra</li>
           <li><b>X</b>: vender la torre apuntada (recupera el 65%)</li>
           <li><b>E</b>: detonar el EMP cuando la carga llegue al 100%</li>
           <li><b>M</b>: activar o silenciar el audio</li>
-          <li><b>Interés</b>: al limpiar una ola ganás un 10% de la chatarra ahorrada</li>
+          <li><b>Interés</b>: al limpiar una ola ganás un 10% de la chatarra ahorrada (tope 40)</li>
           <li><b>Estrellas</b>: ganar 1 desbloquea Fundición y el Freno; 3 desbloquean la Lanza</li>
         </ul>
         <p class="legend">
@@ -128,10 +136,17 @@
           <span class="chip chip-brake">ralentiza</span>
           <span class="chip chip-lance">anti-jefe</span>
         </p>
+        <p class="map-select-label">modo de juego</p>
+        <div class="mode-select" id="mode-select">
+          <button type="button" data-mode="clasico" aria-pressed="true">Clásico · 12 oleadas</button>
+          <button type="button" data-mode="desafio" aria-pressed="false">Desafío · 7:00</button>
+          <button type="button" data-mode="sobrevivencia" aria-pressed="false">Sobrevivencia · núcleo 100</button>
+        </div>
         <p class="map-select-label">dificultad</p>
         <div class="difficulty-select" id="difficulty-select">
           <button type="button" data-difficulty="normal" aria-pressed="true">Normal</button>
           <button type="button" data-difficulty="hard" aria-pressed="false">Difícil · +35% vida, +12% velocidad</button>
+          <button type="button" data-difficulty="extreme" aria-pressed="false">Extremo · +50% vida, +25% velocidad, -50% estrellas</button>
         </div>
         <p class="map-select-label">mapa</p>
         <div class="map-select" id="map-select">
@@ -139,7 +154,7 @@
           <button type="button" data-map="foundry">Fundición</button>
         </div>
         <button id="play" type="button">Jugar</button>
-        <p class="hint">12 oleadas. Los bots llegan por el camino marcado; no los dejes tocar el núcleo.</p>
+        <p class="hint">12 oleadas. Los bots llegan por el camino marcado; no los dejes tocar el núcleo. Desafío suma un límite de 7 minutos; Sobrevivencia cambia las vidas por 100 de vida de núcleo.</p>
         <a class="panel-back" href="/">← juegos</a>
       </div>
     </div>

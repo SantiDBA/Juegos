@@ -16,7 +16,43 @@ const BEST_KEY = 'robotower.bestWave'
 const SAVE_KEY = 'robotower.save.v1'
 const bestKey = (mapId: string): string => mapId === 'ferric' ? BEST_KEY : `${BEST_KEY}.${mapId}`
 
-type Difficulty = 'normal' | 'hard'
+type Difficulty = 'normal' | 'hard' | 'extreme'
+
+interface DifficultyMods {
+  hp: number
+  speed: number
+  reward: number
+  starMul: number
+  label: string
+  hint: string
+}
+
+const DIFFICULTY_MODS: Record<Difficulty, DifficultyMods> = {
+  normal: { hp: 1, speed: 1, reward: 1, starMul: 1, label: 'normal', hint: 'Dificultad normal' },
+  hard: { hp: 1.35, speed: 1.12, reward: 0.9, starMul: 1, label: 'difícil', hint: 'Difícil: bots más duros, menos chatarra' },
+  extreme: { hp: 1.5, speed: 1.25, reward: 0.9, starMul: 0.5, label: 'extremo', hint: 'Extremo: +50% vida, +25% velocidad, la mitad de estrellas' },
+}
+
+type GameMode = 'clasico' | 'desafio' | 'sobrevivencia'
+
+interface GameModeDef {
+  label: string
+  hint: string
+}
+
+const GAME_MODES: Record<GameMode, GameModeDef> = {
+  clasico: { label: 'clásico', hint: 'Clásico: 12 oleadas y 10 vidas de núcleo' },
+  desafio: { label: 'desafío', hint: 'Desafío: 12 oleadas en 7 minutos' },
+  sobrevivencia: { label: 'sobrevivencia', hint: 'Sobrevivencia: el núcleo tiene 100 de vida' },
+}
+
+const BASE_LIVES = 10
+const CORE_HP = 100
+const DESAFIO_TIME_LIMIT = 7 * 60
+const LEAK_DAMAGE: Record<EnemyKind, number> = {
+  grunt: 8, swarm: 4, armored: 14, shielded: 10, splitter: 8, tank: 20, rapido: 6, boss: 35,
+}
+
 interface SaveData {
   version: 1
   best: Record<string, number>
@@ -37,7 +73,7 @@ function mulberry32(seed: number): () => number {
 }
 const rng = mulberry32(0x52544254)
 
-type EnemyKind = 'grunt' | 'swarm' | 'armored' | 'shielded' | 'splitter' | 'boss'
+type EnemyKind = 'grunt' | 'swarm' | 'armored' | 'shielded' | 'splitter' | 'tank' | 'rapido' | 'boss'
 
 interface WaveDef {
   segments: Array<[EnemyKind, number]>
@@ -55,15 +91,15 @@ const WAVE_PATTERNS: Array<Array<[EnemyKind, number]>> = [
   [['grunt', 7]],
   [['grunt', 6], ['swarm', 3]],
   [['grunt', 4], ['swarm', 4], ['armored', 3]],
-  [['swarm', 5], ['armored', 4], ['shielded', 4]],
+  [['swarm', 5], ['armored', 3], ['shielded', 4], ['rapido', 3]],
   [['grunt', 4], ['armored', 4], ['shielded', 4], ['splitter', 2]],
-  [['swarm', 6], ['armored', 5], ['splitter', 3], ['shielded', 3]],
-  [['grunt', 5], ['swarm', 6], ['armored', 5], ['shielded', 3]],
-  [['swarm', 7], ['armored', 5], ['splitter', 4], ['shielded', 5]],
-  [['grunt', 6], ['armored', 6], ['shielded', 5], ['splitter', 6]],
-  [['swarm', 8], ['armored', 6], ['shielded', 5], ['splitter', 5]],
-  [['grunt', 6], ['swarm', 7], ['armored', 7], ['shielded', 3], ['splitter', 4]],
-  [['swarm', 9], ['armored', 8], ['shielded', 6], ['splitter', 6]],
+  [['swarm', 6], ['armored', 5], ['splitter', 3], ['shielded', 3], ['rapido', 2]],
+  [['grunt', 5], ['swarm', 6], ['armored', 4], ['shielded', 3], ['tank', 2]],
+  [['swarm', 7], ['armored', 5], ['splitter', 4], ['shielded', 5], ['rapido', 3]],
+  [['grunt', 6], ['armored', 6], ['shielded', 5], ['splitter', 6], ['tank', 3]],
+  [['swarm', 8], ['armored', 6], ['shielded', 5], ['splitter', 5], ['tank', 3], ['rapido', 3]],
+  [['grunt', 6], ['swarm', 7], ['armored', 7], ['shielded', 3], ['splitter', 4], ['tank', 3], ['rapido', 4]],
+  [['swarm', 9], ['armored', 8], ['shielded', 6], ['splitter', 6], ['tank', 4], ['rapido', 4]],
 ]
 
 const WAVES: WaveDef[] = Array.from({ length: MAX_WAVES }, (_, i) => {
@@ -86,24 +122,41 @@ const WAVES: WaveDef[] = Array.from({ length: MAX_WAVES }, (_, i) => {
 
 const ENEMY_NAMES: Record<EnemyKind, string> = {
   grunt: 'bot', swarm: 'enjambre', armored: 'blindado',
-  shielded: 'escudo', splitter: 'divisor', boss: 'jefe',
+  shielded: 'escudo', splitter: 'divisor', tank: 'tanque',
+  rapido: 'rápido', boss: 'jefe',
 }
 const ENEMY_COLORS: Record<EnemyKind, number> = {
   grunt: 0xf87171, swarm: 0xfde047, armored: 0x94a3b8,
-  shielded: 0x67e8f9, splitter: 0x86efac, boss: 0xc084fc,
+  shielded: 0x67e8f9, splitter: 0x86efac, tank: 0x60a5fa,
+  rapido: 0xf472b6, boss: 0xc084fc,
+}
+
+interface EnemyKindStats { hp: number; speed: number; reward: number; scale: number; shield: number }
+const ENEMY_STATS: Record<EnemyKind, EnemyKindStats> = {
+  grunt: { hp: 1, speed: 0.95, reward: 1, scale: 1, shield: 0 },
+  swarm: { hp: 0.6, speed: 1.6, reward: 0.8, scale: 0.78, shield: 0 },
+  armored: { hp: 1.8, speed: 0.75, reward: 1.5, scale: 1.14, shield: 0 },
+  shielded: { hp: 1, speed: 0.9, reward: 1.6, scale: 1, shield: 0.8 },
+  splitter: { hp: 1.2, speed: 0.95, reward: 1.4, scale: 1, shield: 0 },
+  tank: { hp: 2, speed: 0.7, reward: 1.6, scale: 1.22, shield: 0 },
+  rapido: { hp: 0.7, speed: 1.8, reward: 1, scale: 0.88, shield: 0 },
+  boss: { hp: 1, speed: 1, reward: 1, scale: 1.5, shield: 0 },
 }
 
 function detectLowPower(): boolean {
   if (window.matchMedia('(max-width: 820px), (pointer: coarse)').matches) return true
   if ((navigator.hardwareConcurrency ?? 8) <= 4) return true
   try {
-    const probe = document.createElement('canvas').getContext('webgl2')
-      ?? document.createElement('canvas').getContext('webgl')
+    const probeCanvas = document.createElement('canvas')
+    const probe = probeCanvas.getContext('webgl2') ?? probeCanvas.getContext('webgl')
     if (!probe) return true
-    const ext = probe.getExtension('WEBGL_debug_renderer_info')
-    const name = ext ? String(probe.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '') : ''
-    probe.getExtension('WEBGL_lose_context')?.loseContext()
-    return /swiftshader|llvmpipe|software|basic render|intel|uhd|hd graphics|iris/i.test(name)
+    try {
+      const ext = probe.getExtension('WEBGL_debug_renderer_info')
+      const name = ext ? String(probe.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '') : ''
+      return /swiftshader|llvmpipe|software|basic render|intel|uhd|hd graphics|iris/i.test(name)
+    } finally {
+      probe.getExtension('WEBGL_lose_context')?.loseContext()
+    }
   } catch {
     return false
   }
@@ -161,7 +214,7 @@ function loadSave(): SaveData {
             }
           }
         }
-        if (p.difficulty === 'normal' || p.difficulty === 'hard') data.difficulty = p.difficulty
+        if (p.difficulty === 'normal' || p.difficulty === 'hard' || p.difficulty === 'extreme') data.difficulty = p.difficulty
         if (typeof p.tutorialDone === 'boolean') data.tutorialDone = p.tutorialDone
       }
     }
@@ -194,7 +247,8 @@ function persistSave(): void {
 function seedFor(mapId: string, difficulty: Difficulty): number {
   let h = 0x52544254
   for (let i = 0; i < mapId.length; i++) h = Math.imul(h ^ mapId.charCodeAt(i), 16777619)
-  return (h ^ (difficulty === 'hard' ? 0x9e3779b9 : 0)) >>> 0
+  const salt = difficulty === 'hard' ? 0x9e3779b9 : difficulty === 'extreme' ? 0x85ebca6b : 0
+  return (h ^ salt) >>> 0
 }
 
 function totalStars(): number {
@@ -234,11 +288,11 @@ interface TowerDef {
 }
 
 const TOWER_DEFS: Record<TowerType, TowerDef> = {
-  blaster: { name: 'Bláster', cost: 20, range: 3.4, cooldown: 0.55, damage: 7, color: 0xfb923c, splash: 0, role: 'perfora blindaje' },
-  coil: { name: 'Bobina', cost: 35, range: 4.2, cooldown: 1.25, damage: 20, color: 0x67e8f9, splash: 0, role: 'cadena y ralentiza' },
+  blaster: { name: 'Bláster', cost: 20, range: 3.4, cooldown: 0.55, damage: 9, color: 0xfb923c, splash: 0, role: 'perfora blindaje' },
+  coil: { name: 'Bobina', cost: 35, range: 4.2, cooldown: 1.25, damage: 25, color: 0x67e8f9, splash: 0, role: 'cadena y ralentiza' },
   mortar: { name: 'Mortero', cost: 50, range: 5.2, cooldown: 2.0, damage: 26, color: 0xf0abfc, splash: 1.5, role: 'área y rompe armadura' },
-  brake: { name: 'Freno', cost: 30, range: 3.2, cooldown: 0.4, damage: 3, color: 0x38bdf8, splash: 0, role: 'campo de ralentización' },
-  lance: { name: 'Lanza', cost: 60, range: 5.6, cooldown: 1.6, damage: 34, color: 0xfacc15, splash: 0, role: 'anti-jefe' },
+  brake: { name: 'Freno', cost: 25, range: 3.2, cooldown: 0.4, damage: 3, color: 0x38bdf8, splash: 0, role: 'campo de ralentización' },
+  lance: { name: 'Lanza', cost: 75, range: 5.6, cooldown: 1.6, damage: 34, color: 0xfacc15, splash: 0, role: 'anti-jefe' },
 }
 
 const key = (c: number, r: number): string => `${c},${r}`
@@ -387,14 +441,16 @@ function pixelRatioFor(w: number, h: number): number {
   const cap = Math.min(window.devicePixelRatio || 1, LOW_POWER ? 1.25 : 2)
   const pixels = w * h * cap * cap
   if (pixels <= PIXEL_BUDGET) return cap
-  return Math.max(0.65, cap * Math.sqrt(PIXEL_BUDGET / pixels))
+  // El presupuesto manda también en 4K: sin piso, el buffer nunca supera PIXEL_BUDGET.
+  return cap * Math.sqrt(PIXEL_BUDGET / pixels)
 }
 
 let canvasW = window.innerWidth
 let canvasH = window.innerHeight
 renderer.setPixelRatio(pixelRatioFor(canvasW, canvasH))
 renderer.setSize(canvasW, canvasH)
-renderer.shadowMap.enabled = true
+const USE_SHADOWS = !LOW_POWER
+renderer.shadowMap.enabled = USE_SHADOWS
 renderer.shadowMap.type = THREE.PCFSoftShadowMap
 renderer.toneMapping = THREE.ACESFilmicToneMapping
 renderer.toneMappingExposure = 1.05
@@ -475,7 +531,7 @@ scene.add(hemi)
 
 const sun = new THREE.DirectionalLight(0xffc38a, 3.1)
 sun.position.set(12, 22, 9)
-sun.castShadow = true
+sun.castShadow = USE_SHADOWS
 sun.shadow.mapSize.set(LOW_POWER ? 1024 : 2048, LOW_POWER ? 1024 : 2048)
 sun.shadow.camera.near = 1
 sun.shadow.camera.far = 70
@@ -706,6 +762,12 @@ ghost.add(ghostBase, ghostRange)
 ghost.visible = false
 scene.add(ghost)
 
+const rangeRing = new THREE.Mesh(RANGE_RING, basic(0xffffff, 0.2, true))
+rangeRing.rotation.x = -Math.PI / 2
+rangeRing.position.y = 0.06
+rangeRing.visible = false
+scene.add(rangeRing)
+
 // --- Modelos
 
 interface Tower {
@@ -739,6 +801,7 @@ interface Enemy {
   bodySlot: number
   slowUntil: number
   armorShred: number
+  detail: boolean
 }
 
 interface Projectile {
@@ -865,6 +928,8 @@ function hideSlot(mesh: THREE.InstancedMesh, slot: number): void {
   mesh.instanceMatrix.needsUpdate = true
 }
 
+const ENEMY_LOD_DIST_SQ = (LOW_POWER ? 8 : 12) * (LOW_POWER ? 8 : 12)
+
 function writeEnemy(e: Enemy): void {
   const scale = e.scale
   const bodyMesh = e.boss ? bossBodies : normalBodies
@@ -873,6 +938,21 @@ function writeEnemy(e: Enemy): void {
   instScratch.scale.setScalar(scale)
   instScratch.updateMatrix()
   bodyMesh.setMatrixAt(e.bodySlot, instScratch.matrix)
+
+  const dx = e.pos.x - coreGroup.position.x
+  const dz = e.pos.z - coreGroup.position.z
+  const detailed = e.boss || e.hpRatio < 1 || dx * dx + dz * dz <= ENEMY_LOD_DIST_SQ
+  if (!detailed) {
+    if (e.detail) {
+      hideSlot(visorInstances, e.slot)
+      hideSlot(hpBgInstances, e.slot)
+      hideSlot(hpFillInstances, e.slot)
+      e.detail = false
+    }
+    bodyMesh.instanceMatrix.needsUpdate = true
+    return
+  }
+  e.detail = true
 
   instVec.set(0, 0.94 * scale, 0.24 * scale).applyAxisAngle(Y_AXIS, e.turn)
   instScratch.position.copy(e.pos).add(instVec)
@@ -1104,9 +1184,10 @@ function writeTower(t: Tower): void {
   instScratch.rotation.set(0, t.turn, 0)
   instScratch.updateMatrix()
   family.head.setMatrixAt(t.slot, instScratch.matrix)
-  family.accent.setMatrixAt(t.slot, instScratch.matrix)
+  if (LOW_POWER) hideSlot(family.accent, t.slot)
+  else family.accent.setMatrixAt(t.slot, instScratch.matrix)
 
-  if (t.level > 1) {
+  if (t.level > 1 && !LOW_POWER) {
     instScratch.rotation.set(Math.PI / 2, 0, 0)
     instScratch.scale.setScalar(0.62 + (t.level - 2) * 0.16)
     instScratch.updateMatrix()
@@ -1256,9 +1337,13 @@ const telegraphWaveEl = document.getElementById('telegraph-wave') as HTMLElement
 const telegraphUnitsEl = document.getElementById('telegraph-units') as HTMLElement
 const mapButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.map-select button'))
 const difficultyButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.difficulty-select button'))
+const modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-select button'))
 const starsEl = document.getElementById('stars') as HTMLElement
 const seedEl = document.getElementById('seed') as HTMLElement
 const difficultyEl = document.getElementById('difficulty') as HTMLElement
+const gameModeEl = document.getElementById('game-mode') as HTMLElement
+const timerEl = document.getElementById('timer') as HTMLElement
+const timerItemEl = document.getElementById('timer-item') as HTMLElement
 const guideEl = document.getElementById('guide') as HTMLElement
 const guideStepEl = document.getElementById('guide-step') as HTMLElement
 const guideTextEl = document.getElementById('guide-text') as HTMLElement
@@ -1286,6 +1371,12 @@ function refreshDifficultyButtons(): void {
   }
 }
 
+function refreshModeButtons(): void {
+  for (const btn of modeButtons) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.mode === gameMode))
+  }
+}
+
 // --- Estado
 
 type Phase = 'menu' | 'playing' | 'between' | 'won' | 'lost'
@@ -1293,7 +1384,9 @@ type Phase = 'menu' | 'playing' | 'between' | 'won' | 'lost'
 let phase: Phase = 'menu'
 let scrap = 80
 let wave = 0
-let lives = 10
+let lives = BASE_LIVES
+let gameMode: GameMode = 'clasico'
+let runTime = 0
 let best = readBest()
 let selected: TowerType | null = null
 let spawnLeft = 0
@@ -1335,7 +1428,9 @@ const towers: Tower[] = []
 let inspected: Tower | null = null
 let leaks = 0
 const enemies: Enemy[] = []
+const enemyPool: Enemy[] = []
 const projectiles: Projectile[] = []
+const projectilePool: Projectile[] = []
 
 function readBest(): number | null {
   const n = save.best[activeMapId]
@@ -1384,18 +1479,23 @@ function ensureAudio(): AudioContext | null {
     audioMaster = audioCtx.createGain()
     audioMaster.gain.value = 0.18
     audioMaster.connect(audioCtx.destination)
+    activeVoiceEnds.length = 0
   }
   if (audioCtx.state === 'suspended') void audioCtx.resume()
   return audioCtx
 }
 
 const MAX_VOICES = 24
-let activeVoices = 0
+// Tiempo real (ms) en que cada voz deja de sonar. Si `onended` no llega
+// (contexto suspendido, pestaña en segundo plano), la voz igual expira.
+let activeVoiceEnds: number[] = []
 
 function playTone(freq: number, duration: number, wave: OscillatorType, volume: number, endFreq?: number): void {
   const ctx = ensureAudio()
   if (!ctx || !audioMaster) return
-  if (activeVoices >= MAX_VOICES) return
+  const nowMs = performance.now()
+  activeVoiceEnds = activeVoiceEnds.filter((end) => end > nowMs)
+  if (activeVoiceEnds.length >= MAX_VOICES) return
   const osc = ctx.createOscillator()
   const gain = ctx.createGain()
   osc.type = wave
@@ -1407,9 +1507,8 @@ function playTone(freq: number, duration: number, wave: OscillatorType, volume: 
   gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration)
   osc.connect(gain)
   gain.connect(audioMaster)
-  activeVoices++
+  activeVoiceEnds.push(nowMs + (duration + 0.05) * 1000)
   osc.onended = () => {
-    activeVoices--
     osc.disconnect()
     gain.disconnect()
   }
@@ -1539,15 +1638,25 @@ const TOWER_NAMES: Record<TowerType, string> = { blaster: 'Bláster', coil: 'Bob
 
 interface TowerStats { damage: number; range: number; cooldown: number; splash: number; upgrade: number; sell: number }
 
+const MAX_TOWER_LEVEL = 5
+
+function nextPerk(level: number): string | null {
+  if (level === 3) return 'nivel 4: +10% daño'
+  if (level === 4) return 'nivel 5: +15% alcance'
+  return null
+}
+
 function towerStats(type: TowerType, level: number): TowerStats {
   const def = TOWER_DEFS[type]
   const baseSell = Math.round(def.cost * SELL_RATE)
+  const damage = def.damage * (1 + (level - 1) * 0.5) * (level >= 4 ? 1.1 : 1)
+  const range = (def.range + (level - 1) * 0.35) * (level >= 5 ? 1.15 : 1)
   return {
-    damage: def.damage * (1 + (level - 1) * 0.5),
-    range: def.range + (level - 1) * 0.35,
+    damage,
+    range,
     cooldown: def.cooldown / (1 + (level - 1) * 0.18),
     splash: def.splash > 0 ? def.splash + (level - 1) * 0.25 : 0,
-    upgrade: level >= 3 ? 0 : Math.round(def.cost * level * 0.8),
+    upgrade: level >= MAX_TOWER_LEVEL ? 0 : Math.round(def.cost * level * 0.8),
     sell: baseSell + (level - 1) * Math.round(baseSell * 0.5),
   }
 }
@@ -1570,18 +1679,26 @@ function updateInspect(): void {
   if (!inspected || !towers.includes(inspected)) {
     inspectEl.classList.add('hidden')
     inspected = null
+    rangeRing.visible = false
     return
   }
   const t = inspected
   const s = towerStats(t.type, t.level)
+  rangeRing.position.copy(t.pos)
+  rangeRing.position.y = 0.06
+  rangeRing.scale.setScalar(s.range)
+  rangeRing.material = basic(TOWER_DEFS[t.type].color, 0.2, true)
+  rangeRing.visible = true
   inspectEl.classList.remove('hidden')
   inspectNameEl.textContent = TOWER_NAMES[t.type]
-  inspectLevelEl.textContent = `nivel ${t.level}/3`
+  const perk = nextPerk(t.level)
+  inspectLevelEl.textContent = `nivel ${t.level}/${MAX_TOWER_LEVEL}`
   inspectStatsEl.innerHTML =
     `<span>daño</span><b>${s.damage.toFixed(1)}</b>` +
     `<span>alcance</span><b>${s.range.toFixed(1)}</b>` +
     `<span>cadencia</span><b>${(1 / s.cooldown).toFixed(2)}/s</b>` +
-    (s.splash > 0 ? `<span>área</span><b>${s.splash.toFixed(1)}</b>` : '')
+    (s.splash > 0 ? `<span>área</span><b>${s.splash.toFixed(1)}</b>` : '') +
+    (perk ? `<span>próximo</span><b>${perk}</b>` : '')
   upgradeBtn.textContent = s.upgrade > 0 ? `mejorar · ${s.upgrade}` : 'nivel máximo'
   upgradeBtn.disabled = s.upgrade === 0 || scrap < s.upgrade
   sellBtn.textContent = `vender · ${s.sell}`
@@ -1622,6 +1739,8 @@ function clearEntities(): void {
     hideSlot(projectileCores, p.slot)
     hideSlot(projectileHalos, p.slot)
     freeProjectileSlots.push(p.slot)
+    p.target = null
+    projectilePool.push(p)
   }
   clearEffects()
 }
@@ -1630,7 +1749,8 @@ function resetState(): void {
   clearEntities()
   scrap = 80
   wave = 0
-  lives = 10
+  lives = gameMode === 'sobrevivencia' ? CORE_HP : BASE_LIVES
+  runTime = 0
   phase = 'menu'
   spawnLeft = 0
   spawnTimer = 0
@@ -1673,7 +1793,7 @@ function startGame(): void {
   guideStep = save.tutorialDone ? GUIDE_STEPS.length : 0
   renderGuide()
   refreshHud()
-  toast(`Prepará tus robots · ${difficulty === 'hard' ? 'difícil' : 'normal'} · semilla ${runSeed.toString(16).toUpperCase().slice(0, 6)}`)
+  toast(`Prepará tus robots · ${GAME_MODES[gameMode].label} · ${DIFFICULTY_MODS[difficulty].label} · semilla ${runSeed.toString(16).toUpperCase().slice(0, 6)}`)
 }
 
 function beginWave(): void {
@@ -1691,12 +1811,17 @@ function beginWave(): void {
 }
 
 function starsForRun(): number {
-  if (lives >= 9 && leaks === 0) return 3
-  if (lives >= 6) return 2
-  return 1
+  let base: number
+  if (gameMode === 'sobrevivencia') {
+    const ratio = lives / CORE_HP
+    base = ratio >= 0.9 && leaks === 0 ? 3 : ratio >= 0.6 ? 2 : 1
+  } else {
+    base = lives >= 9 && leaks === 0 ? 3 : lives >= 6 ? 2 : 1
+  }
+  return Math.max(1, Math.floor(base * DIFFICULTY_MODS[difficulty].starMul))
 }
 
-function finish(win: boolean): void {
+function finish(win: boolean, reason?: 'timeout'): void {
   phase = win ? 'won' : 'lost'
   sfx(win ? 'win' : 'lose')
   addShake(win ? 3 : 9)
@@ -1708,10 +1833,13 @@ function finish(win: boolean): void {
     refreshTowerButtons()
   }
   endStarsEl.textContent = win ? `${'★'.repeat(earned)}${'☆'.repeat(3 - earned)}` : '—'
-  endTitle.textContent = win ? '¡Núcleo a salvo!' : 'Núcleo destruido'
+  endTitle.textContent = win ? '¡Núcleo a salvo!' : reason === 'timeout' ? 'Tiempo agotado' : 'Núcleo destruido'
+  const coreUnit = gameMode === 'sobrevivencia' ? 'de vida de núcleo' : 'puntos de núcleo'
   endText.textContent = win
-    ? `Defendiste las ${MAX_WAVES} oleadas con ${lives} puntos de núcleo. Récord: ${best ?? wave}.`
-    : `Llegaste a la oleada ${wave}. Récord: ${best ?? wave}.`
+    ? `Defendiste las ${MAX_WAVES} oleadas con ${lives} ${coreUnit}. Récord: ${best ?? wave}.`
+    : reason === 'timeout'
+      ? `Se agotó el tiempo en la oleada ${wave}. Récord: ${best ?? wave}.`
+      : `Llegaste a la oleada ${wave}. Récord: ${best ?? wave}.`
   endEl.classList.remove('hidden')
   guideEl.classList.add('hidden')
   refreshHud()
@@ -1728,24 +1856,44 @@ function spawnEnemy(kind: EnemyKind, at?: THREE.Vector3, pathIndex = 0): void {
   if (bodySlot === undefined || slot === undefined) return
   bodyPool.pop()
   freeHpSlots.pop()
-  const hpMul = kind === 'swarm' ? 0.6 : kind === 'armored' ? 1.8 : kind === 'splitter' ? 1.2 : 1
-  const speedMul = kind === 'swarm' ? 1.6 : kind === 'armored' ? 0.75 : kind === 'shielded' ? 0.9 : 0.95
-  const rewardMul = kind === 'swarm' ? 0.8 : kind === 'armored' ? 1.5 : kind === 'shielded' ? 1.6 : kind === 'splitter' ? 1.4 : 1
-  const hardHp = difficulty === 'hard' ? 1.35 : 1
-  const hardSpeed = difficulty === 'hard' ? 1.12 : 1
-  const hardReward = difficulty === 'hard' ? 0.9 : 1
-  const hp = Math.round((boss ? def.bossHp : Math.max(1, Math.round(def.normalHp * hpMul))) * hardHp)
-  const shield = kind === 'shielded' ? Math.round(hp * 0.8) : 0
-  const speed = (boss ? def.bossSpeed : def.normalSpeed * speedMul) * hardSpeed
-  const reward = Math.max(1, Math.round((boss ? def.bossReward : Math.max(1, Math.round(def.normalReward * rewardMul))) * hardReward))
-  const scale = boss ? 1.5 : kind === 'swarm' ? 0.78 : kind === 'armored' ? 1.14 : 1
-  const pos = at ? at.clone() : cellWorld(spawnCell[0], spawnCell[1])
-  const mesh = new THREE.Object3D()
-  mesh.position.copy(pos)
-  const enemy: Enemy = {
-    kind, hp, maxHp: hp, shield, scale, speed, reward, boss,
-    dead: false, pathIndex, pos, mesh, turn: 0, hpRatio: 1, slot, bodySlot,
-    slowUntil: 0, armorShred: 0,
+  const stats = ENEMY_STATS[kind]
+  const mods = DIFFICULTY_MODS[difficulty]
+  const hp = Math.round((boss ? def.bossHp : Math.max(1, Math.round(def.normalHp * stats.hp))) * mods.hp)
+  const shield = Math.round(hp * stats.shield)
+  const speed = (boss ? def.bossSpeed : def.normalSpeed * stats.speed) * mods.speed
+  const reward = Math.max(1, Math.round((boss ? def.bossReward : Math.max(1, Math.round(def.normalReward * stats.reward))) * mods.reward))
+  const scale = stats.scale
+  let enemy = enemyPool.pop()
+  if (enemy) {
+    enemy.kind = kind
+    enemy.hp = hp
+    enemy.maxHp = hp
+    enemy.shield = shield
+    enemy.scale = scale
+    enemy.speed = speed
+    enemy.reward = reward
+    enemy.boss = boss
+    enemy.dead = false
+    enemy.pathIndex = pathIndex
+    if (at) enemy.pos.copy(at)
+    else enemy.pos.copy(cellWorld(spawnCell[0], spawnCell[1]))
+    enemy.mesh.position.copy(enemy.pos)
+    enemy.turn = 0
+    enemy.hpRatio = 1
+    enemy.slot = slot
+    enemy.bodySlot = bodySlot
+    enemy.slowUntil = 0
+    enemy.armorShred = 0
+    enemy.detail = true
+  } else {
+    const pos = at ? at.clone() : cellWorld(spawnCell[0], spawnCell[1])
+    const mesh = new THREE.Object3D()
+    mesh.position.copy(pos)
+    enemy = {
+      kind, hp, maxHp: hp, shield, scale, speed, reward, boss,
+      dead: false, pathIndex, pos, mesh, turn: 0, hpRatio: 1, slot, bodySlot,
+      slowUntil: 0, armorShred: 0, detail: true,
+    }
   }
   enemies.push(enemy)
   const bodyMesh = boss ? bossBodies : normalBodies
@@ -1755,6 +1903,8 @@ function spawnEnemy(kind: EnemyKind, at?: THREE.Vector3, pathIndex = 0): void {
 }
 
 function removeEnemy(e: Enemy): void {
+  if (e.dead && !enemies.includes(e)) return
+  e.dead = true
   hideSlot(e.boss ? bossBodies : normalBodies, e.bodySlot)
   hideSlot(visorInstances, e.slot)
   hideSlot(hpBgInstances, e.slot)
@@ -1763,11 +1913,14 @@ function removeEnemy(e: Enemy): void {
   freeHpSlots.push(e.slot)
   const i = enemies.indexOf(e)
   if (i >= 0) enemies.splice(i, 1)
+  enemyPool.push(e)
 }
 
 function reachCore(e: Enemy): void {
   leaks++
-  const penalty = (e.boss ? 3 : 1) + Math.min(2, Math.floor(leaks / 3))
+  const penalty = gameMode === 'sobrevivencia'
+    ? LEAK_DAMAGE[e.kind]
+    : (e.boss ? 3 : 1) + Math.min(2, Math.floor(leaks / 3))
   lives -= penalty
   toast(`${e.boss ? '¡Un jefe golpeó el núcleo!' : '¡Un bot llegó al núcleo!'} -${penalty}`)
   spawnImpact(e.pos, 0xf87171, 1.4)
@@ -1784,6 +1937,11 @@ function damageEnemy(e: Enemy, dmg: number, source?: TowerType): void {
   const now = performance.now() / 1000
   if (e.armorShred > 0 && now > e.armorShred) e.armorShred = 0
   let applied = dmg
+  // Tanque: inmune al daño de escudo/anti-blindaje, recibe 25% menos de todo.
+  if (e.kind === 'tank') {
+    applied *= 0.75
+    e.armorShred = 0
+  }
   if (e.kind === 'armored' && e.armorShred <= 0 && source !== 'blaster') applied *= 0.6
   if (source === 'lance' && e.boss) applied *= 1.8
   if (source === 'mortar') e.armorShred = now + 3
@@ -1817,26 +1975,34 @@ function damageEnemy(e: Enemy, dmg: number, source?: TowerType): void {
   }
 }
 
+function rejectPlacement(c: number, r: number, msg: string): void {
+  toast(msg)
+  const pos = cellWorld(c, r)
+  spawnImpact(pos.clone().setY(0.3), 0xf87171, 0.7)
+  spawnRing(pos, 0xf87171, 0.35, 0.45, 1.15)
+  addShake(2)
+}
+
 function placeTower(c: number, r: number): void {
   const type = selected
   if (type === null) return
   if (PATH_KEYS.has(key(c, r))) {
-    toast('El camino está ocupado')
+    rejectPlacement(c, r, 'El camino está ocupado')
     return
   }
   if (towers.some(t => t.col === c && t.row === r)) {
-    toast('Ya hay una torre acá')
+    rejectPlacement(c, r, 'Ya hay una torre acá')
     return
   }
   const def = TOWER_DEFS[type]
   if (scrap < def.cost) {
-    toast('No alcanza la chatarra')
+    rejectPlacement(c, r, `No alcanza la chatarra (faltan ${Math.ceil(def.cost - scrap)})`)
     return
   }
   const slot = freeTowerSlots[type].pop()
   const ringSlot = freeRingSlots.pop()
   if (slot === undefined || ringSlot === undefined) {
-    toast('No hay espacio para más torres')
+    rejectPlacement(c, r, 'No hay espacio para más torres')
     return
   }
   scrap -= def.cost
@@ -1854,7 +2020,7 @@ function placeTower(c: number, r: number): void {
 }
 
 function upgradeTower(t: Tower): void {
-  if (t.level >= 3) {
+  if (t.level >= MAX_TOWER_LEVEL) {
     toast('Torre al máximo nivel')
     return
   }
@@ -1875,21 +2041,36 @@ function upgradeTower(t: Tower): void {
 
 function fire(t: Tower, target: Enemy): void {
   const def = TOWER_DEFS[t.type]
-  const origin = t.pos.clone()
-  origin.y = 0.95
+  const stats = towerStats(t.type, t.level)
   const slot = freeProjectileSlots.pop()
   if (slot === undefined) return
-  const p: Projectile = {
-    target,
-    aim: target.pos.clone(),
-    pos: origin,
-    slot,
-    size: t.type === 'mortar' ? 1 : 0.7,
-    color: def.color,
-    speed: t.type === 'mortar' ? 11 : 18,
-    damage: def.damage * (1 + (t.level - 1) * 0.5),
-    splash: def.splash > 0 ? def.splash + (t.level - 1) * 0.25 : 0,
-    source: t.type,
+  const origin = instVec.copy(t.pos)
+  origin.y = 0.95
+  let p = projectilePool.pop()
+  if (p) {
+    p.target = target
+    p.aim.copy(target.pos)
+    p.pos.copy(origin)
+    p.slot = slot
+    p.size = t.type === 'mortar' ? 1 : 0.7
+    p.color = def.color
+    p.speed = t.type === 'mortar' ? 11 : 18
+    p.damage = stats.damage
+    p.splash = stats.splash
+    p.source = t.type
+  } else {
+    p = {
+      target,
+      aim: target.pos.clone(),
+      pos: origin.clone(),
+      slot,
+      size: t.type === 'mortar' ? 1 : 0.7,
+      color: def.color,
+      speed: t.type === 'mortar' ? 11 : 18,
+      damage: stats.damage,
+      splash: stats.splash,
+      source: t.type,
+    }
   }
   writeProjectile(p)
   spawnMuzzle(origin, def.color)
@@ -1963,7 +2144,8 @@ function updateTowers(dt: number): void {
   for (const t of towers) {
     t.cooldown -= dt
     const def = TOWER_DEFS[t.type]
-    const range = def.range + (t.level - 1) * 0.35
+    const stats = towerStats(t.type, t.level)
+    const range = stats.range
     let target: Enemy | null = null
     let bestProgress = -1
     for (const e of enemies) {
@@ -1985,7 +2167,7 @@ function updateTowers(dt: number): void {
     if (target && t.cooldown <= 0) {
       if (t.type === 'brake') {
         const now = performance.now() / 1000
-        const dmg = def.damage * (1 + (t.level - 1) * 0.5)
+        const dmg = stats.damage
         spawnImpact(t.pos.clone().setY(0.5), def.color, 1.5)
         for (let j = enemies.length - 1; j >= 0; j--) {
           const e = enemies[j]
@@ -2000,7 +2182,7 @@ function updateTowers(dt: number): void {
       } else {
         fire(t, target)
       }
-      t.cooldown = def.cooldown / (1 + (t.level - 1) * 0.18)
+      t.cooldown = stats.cooldown
     }
   }
 }
@@ -2044,6 +2226,8 @@ function updateProjectiles(dt: number): void {
       hideSlot(projectileHalos, p.slot)
       freeProjectileSlots.push(p.slot)
       projectiles.splice(i, 1)
+      p.target = null
+      projectilePool.push(p)
     } else {
       p.pos.addScaledVector(instDir, step / dist)
       writeProjectile(p)
@@ -2070,66 +2254,98 @@ function fireEmp(): void {
   if (guideStep === 3) advanceGuide()
 }
 
-let telegraphKey = ''
-
 function updateTelegraph(): void {
-  if (phase !== 'between' || wave >= MAX_WAVES) {
-    if (telegraphKey !== 'hidden') {
-      telegraphKey = 'hidden'
-      telegraphEl.classList.add('hidden')
-    }
-    return
-  }
+  const hidden = phase !== 'between' || wave >= MAX_WAVES
+  telegraphEl.classList.toggle('hidden', hidden)
+  telegraphEl.classList.toggle('alert', !hidden && (activeQueues[wave] ?? WAVES[wave].queue).includes('boss'))
+  if (hidden) return
   const queue = activeQueues[wave] ?? WAVES[wave].queue
-  const key = `${wave}|${queue.join(',')}`
-  if (telegraphKey === key) return
-  telegraphKey = key
   const counts = new Map<EnemyKind, number>()
   for (const kind of queue) counts.set(kind, (counts.get(kind) ?? 0) + 1)
-  telegraphEl.classList.remove('hidden')
-  telegraphEl.classList.toggle('alert', queue.includes('boss'))
-  telegraphWaveEl.textContent = String(wave + 1)
-  telegraphUnitsEl.textContent = Array.from(counts)
+  const waveText = String(wave + 1)
+  if (telegraphWaveEl.textContent !== waveText) telegraphWaveEl.textContent = waveText
+  const unitsText = Array.from(counts)
     .map(([kind, n]) => `${n}× ${ENEMY_NAMES[kind]}`)
     .join(' · ')
+  if (telegraphUnitsEl.textContent !== unitsText) telegraphUnitsEl.textContent = unitsText
 }
 
 const hudText: Record<string, string> = {}
-const hudFlags = { empDisabled: null as boolean | null, empReady: null as boolean | null, nextDisabled: null as boolean | null }
+interface HudSnapshot {
+  texts: Record<string, string>
+  empDisabled: boolean
+  empReady: boolean
+  nextDisabled: boolean
+  showTimer: boolean
+}
+
+function deriveHud(): HudSnapshot {
+  const earned = Math.min(3, save.stars[activeMapId] ?? 0)
+  const showTimer = gameMode === 'desafio'
+  const texts: Record<string, string> = {
+    scrap: String(Math.floor(scrap)),
+    wave: `${Math.min(wave, MAX_WAVES)}/${MAX_WAVES}`,
+    core: String(Math.max(0, lives)),
+    best: best !== null ? String(best) : '—',
+    stars: `${'★'.repeat(earned)}${'☆'.repeat(3 - earned)}`,
+    seed: runSeed.toString(16).toUpperCase().slice(0, 6),
+    difficulty: DIFFICULTY_MODS[difficulty].label,
+    gameMode: GAME_MODES[gameMode].label,
+    interest: `${Math.round(INTEREST_RATE * 100)}% · +${projectedInterest()}`,
+    emp: `${Math.floor(empCharge)}%`,
+  }
+  if (showTimer) {
+    const remaining = Math.max(0, DESAFIO_TIME_LIMIT - runTime)
+    const mins = Math.floor(remaining / 60)
+    const secs = Math.floor(remaining % 60)
+    texts.timer = `${mins}:${secs.toString().padStart(2, '0')}`
+  }
+  return {
+    texts,
+    empDisabled: phase !== 'playing' || empCharge < 100,
+    empReady: empCharge >= 100,
+    nextDisabled: phase !== 'between',
+    showTimer,
+  }
+}
+
+function applyHud(snapshot: HudSnapshot): void {
+  writeHud('scrap', scrapEl, snapshot.texts.scrap)
+  writeHud('wave', waveEl, snapshot.texts.wave)
+  writeHud('core', coreEl, snapshot.texts.core)
+  writeHud('best', bestEl, snapshot.texts.best)
+  writeHud('stars', starsEl, snapshot.texts.stars)
+  writeHud('seed', seedEl, snapshot.texts.seed)
+  writeHud('difficulty', difficultyEl, snapshot.texts.difficulty)
+  writeHud('gameMode', gameModeEl, snapshot.texts.gameMode)
+  const timerDisplay = snapshot.showTimer ? '' : 'none'
+  if (timerItemEl.style.display !== timerDisplay) timerItemEl.style.display = timerDisplay
+  if (snapshot.showTimer) writeHud('timer', timerEl, snapshot.texts.timer)
+  writeHud('interest', interestEl, snapshot.texts.interest)
+  writeHud('emp', empEl, snapshot.texts.emp)
+  if (empBtn.disabled !== snapshot.empDisabled) empBtn.disabled = snapshot.empDisabled
+  if (empBtn.classList.contains('ready') !== snapshot.empReady) empBtn.classList.toggle('ready', snapshot.empReady)
+  if (nextWaveBtn.disabled !== snapshot.nextDisabled) nextWaveBtn.disabled = snapshot.nextDisabled
+  updateTelegraph()
+}
+
+function refreshHud(): void {
+  applyHud(deriveHud())
+}
+
+let lastHudWriteAt = -Infinity
+
+function refreshHudThrottled(): void {
+  const now = performance.now()
+  if (now - lastHudWriteAt < 100) return
+  lastHudWriteAt = now
+  refreshHud()
+}
 
 function writeHud(key: string, el: HTMLElement, value: string): void {
   if (hudText[key] === value) return
   hudText[key] = value
   el.textContent = value
-}
-
-function refreshHud(): void {
-  writeHud('scrap', scrapEl, String(Math.floor(scrap)))
-  writeHud('wave', waveEl, `${Math.min(wave, MAX_WAVES)}/${MAX_WAVES}`)
-  writeHud('core', coreEl, String(Math.max(0, lives)))
-  writeHud('best', bestEl, best !== null ? String(best) : '—')
-  const earned = Math.min(3, save.stars[activeMapId] ?? 0)
-  writeHud('stars', starsEl, `${'★'.repeat(earned)}${'☆'.repeat(3 - earned)}`)
-  writeHud('seed', seedEl, runSeed.toString(16).toUpperCase().slice(0, 6))
-  writeHud('difficulty', difficultyEl, difficulty === 'hard' ? 'difícil' : 'normal')
-  writeHud('interest', interestEl, `${Math.round(INTEREST_RATE * 100)}% · +${projectedInterest()}`)
-  writeHud('emp', empEl, `${Math.floor(empCharge)}%`)
-  const empDisabled = phase !== 'playing' || empCharge < 100
-  if (hudFlags.empDisabled !== empDisabled) {
-    hudFlags.empDisabled = empDisabled
-    empBtn.disabled = empDisabled
-  }
-  const empReady = empCharge >= 100
-  if (hudFlags.empReady !== empReady) {
-    hudFlags.empReady = empReady
-    empBtn.classList.toggle('ready', empReady)
-  }
-  const nextDisabled = phase !== 'between'
-  if (hudFlags.nextDisabled !== nextDisabled) {
-    hudFlags.nextDisabled = nextDisabled
-    nextWaveBtn.disabled = nextDisabled
-  }
-  updateTelegraph()
 }
 
 // --- Input
@@ -2159,17 +2375,18 @@ canvas.addEventListener('pointermove', (e) => {
     return
   }
   const cell = cellFromEvent(e)
-  if (!cell || PATH_KEYS.has(key(cell.col, cell.row)) || towers.some(t => t.col === cell.col && t.row === cell.row)) {
+  if (!cell) {
     ghost.visible = false
     return
   }
   const def = TOWER_DEFS[selected]
-  const ok = scrap >= def.cost
+  const blocked = PATH_KEYS.has(key(cell.col, cell.row)) || towers.some(t => t.col === cell.col && t.row === cell.row)
+  const ok = !blocked && scrap >= def.cost
   ghost.visible = true
   ghost.position.copy(cellWorld(cell.col, cell.row))
   ghostBase.material = basic(ok ? 0x4ade80 : 0xf87171, 0.38, true)
-  ghostRange.material = basic(ok ? 0x7dd3fc : 0xf87171, 0.22, true)
-  ghostRange.scale.setScalar(def.range)
+  ghostRange.material = basic(ok ? def.color : 0xf87171, 0.22, true)
+  ghostRange.scale.setScalar(towerStats(selected, 1).range)
 })
 
 canvas.addEventListener('pointerleave', () => { ghost.visible = false })
@@ -2227,13 +2444,24 @@ guideSkipBtn.addEventListener('click', () => {
 for (const btn of difficultyButtons) {
   btn.addEventListener('click', () => {
     const next = btn.dataset.difficulty as Difficulty
-    if (next !== 'normal' && next !== 'hard') return
+    if (next !== 'normal' && next !== 'hard' && next !== 'extreme') return
     difficulty = next
     save.difficulty = next
     persistSave()
     refreshDifficultyButtons()
     refreshHud()
-    toast(next === 'hard' ? 'Difícil: bots más duros, menos chatarra' : 'Dificultad normal')
+    toast(DIFFICULTY_MODS[next].hint)
+  })
+}
+
+for (const btn of modeButtons) {
+  btn.addEventListener('click', () => {
+    const next = btn.dataset.mode as GameMode
+    if (next !== 'clasico' && next !== 'desafio' && next !== 'sobrevivencia') return
+    gameMode = next
+    refreshModeButtons()
+    refreshHud()
+    toast(GAME_MODES[next].hint)
   })
 }
 
@@ -2249,6 +2477,7 @@ for (const btn of mapButtons) {
 }
 refreshMapButtons()
 refreshDifficultyButtons()
+refreshModeButtons()
 refreshTowerButtons()
 refreshHud()
 
@@ -2258,17 +2487,22 @@ restartBtn.addEventListener('click', startGame)
 // --- Loop
 
 const clock = new THREE.Clock()
-let lastHudAt = 0
 
 function tick(): void {
   requestAnimationFrame(tick)
   const dt = Math.min(clock.getDelta(), 0.05)
 
   if (phase === 'playing' || phase === 'between') {
-    updateWave(dt)
-    updateEnemies(dt)
-    updateTowers(dt)
-    updateProjectiles(dt)
+    if (gameMode === 'desafio') {
+      runTime += dt
+      if (runTime >= DESAFIO_TIME_LIMIT) finish(false, 'timeout')
+    }
+    if (phase === 'playing' || phase === 'between') {
+      updateWave(dt)
+      updateEnemies(dt)
+      updateTowers(dt)
+      updateProjectiles(dt)
+    }
   }
   updateEffects(dt)
   updateDamageNumbers(dt)
@@ -2305,11 +2539,8 @@ function tick(): void {
     if (toastTimer <= 0) toastEl.classList.remove('show')
   }
 
-  // El HUD no necesita 60 Hz: se refresca a 10 Hz y solo escribe lo que cambió.
-  if (now - lastHudAt >= 100) {
-    lastHudAt = now
-    refreshHud()
-  }
+  // El HUD no necesita 60 Hz: el throttling vive en la escritura, no en el llamador.
+  refreshHudThrottled()
   composer.render()
 }
 
